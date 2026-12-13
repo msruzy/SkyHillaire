@@ -1,0 +1,92 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2DArray uSrcMip;
+layout(rgba16f, set = 0, binding = 1) uniform writeonly image2DArray uDstMip;
+
+layout(push_constant) uniform Push {
+    uint outSize;
+    uint srcSize;
+    float roughness;
+    float pad;
+} uPush;
+
+shared vec4 sCol[64];
+
+vec3 faceDirUV(uint face, float u, float v)
+{
+    switch (face)
+    {
+        case 0u: return vec3( 1.0, -v, -u);
+        case 1u: return vec3(-1.0, -v,  u);
+        case 2u: return vec3(   u,  1.0,  v);
+        case 3u: return vec3(   u, -1.0, -v);
+        case 4u: return vec3(   u, -v,  1.0);
+        default: return vec3(  -u, -v, -1.0);
+    }
+}
+
+vec3 cubeFaceDir(uint face, vec2 xy, float size)
+{
+    float u = (xy.x + 0.5) / size * 2.0 - 1.0;
+    float v = (xy.y + 0.5) / size * 2.0 - 1.0;
+    return normalize(faceDirUV(face, u, v));
+}
+
+float ggxWeight(float NdotL, float a2)
+{
+    float d = NdotL * NdotL * (a2 - 1.0) + 1.0;
+    return a2 / max(d * d, 1e-8) * NdotL;
+}
+
+void main()
+{
+    uint ox = gl_WorkGroupID.x % uPush.outSize;
+    uint oy = gl_WorkGroupID.x / uPush.outSize;
+    uint face = gl_WorkGroupID.y;
+    uint li = gl_LocalInvocationIndex;
+
+    vec3 N = cubeFaceDir(face, vec2(float(ox), float(oy)), float(uPush.outSize));
+    float alpha = uPush.roughness * uPush.roughness;
+    float a2 = alpha * alpha;
+
+    uint n = uPush.srcSize;
+    uint per = n * n;
+    uint total = 6u * per;
+    float inv = 2.0 / float(n);
+
+    vec4 acc = vec4(0.0);
+    for (uint k = li; k < total; k += 64u)
+    {
+        uint f = k / per;
+        uint r = k - f * per;
+        uint x = r % n;
+        uint y = r / n;
+        float u = (float(x) + 0.5) * inv - 1.0;
+        float v = (float(y) + 0.5) * inv - 1.0;
+        float rl = inversesqrt(1.0 + u * u + v * v);
+        vec3 Ld = faceDirUV(f, u, v) * rl;
+        float NdotL = dot(N, Ld);
+        if (NdotL > 0.0)
+        {
+            float wt = ggxWeight(NdotL, a2) * rl * rl * rl;
+            acc += vec4(texelFetch(uSrcMip, ivec3(int(x), int(y), int(f)), 0).rgb * wt, wt);
+        }
+    }
+
+    sCol[li] = acc;
+    barrier();
+
+    for (uint s = 32u; s > 0u; s >>= 1u)
+    {
+        if (li < s) sCol[li] += sCol[li + s];
+        barrier();
+    }
+
+    if (li == 0u)
+    {
+        vec4 t = sCol[0];
+        imageStore(uDstMip, ivec3(int(ox), int(oy), int(face)), vec4(t.rgb / max(t.w, 1e-6), 1.0));
+    }
+}

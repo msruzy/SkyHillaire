@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Vortice.Vulkan" Version="3.4.0" />
+    <PackageVersion Include="Vortice.VulkanMemoryAllocator" Version="1.9.0" />
+    <PackageVersion Include="Vortice.ShaderCompiler" Version="1.10.0" />
+    <PackageVersion Include="Silk.NET.Shaderc.Native" Version="2.23.0" />
+    <PackageVersion Include="ppy.SDL3-CS" Version="2026.722.0" />
+    <PackageVersion Include="ImGui.NET" Version="1.91.6.1" />
+  </ItemGroup>
+</Project>

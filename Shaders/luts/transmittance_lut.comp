@@ -1,0 +1,60 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "../common/atmosphere_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform AtmoUbo {
+    AtmosphereData uAtmo;
+};
+
+layout(rgba16f, set = 0, binding = 1) uniform writeonly image2D uTransmittanceLut;
+
+void main()
+{
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uTransmittanceLut);
+    if (coord.x >= size.x || coord.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(coord) + 0.5) / vec2(size);
+    float bottomRadius = uAtmo.mieAbsorption_bottomRadius.w;
+    float topRadius = uAtmo.absorptionExtinction_topRadius.w;
+
+    vec2 params = uvToTransmittanceLutParams(uv, bottomRadius, topRadius);
+    float viewHeight = params.x;
+    float viewZenithCosAngle = params.y;
+
+    vec3 worldPos = vec3(0.0, viewHeight, 0.0);
+    float sinZ = sqrt(max(0.0, 1.0 - viewZenithCosAngle * viewZenithCosAngle));
+    vec3 worldDir = vec3(sinZ, viewZenithCosAngle, 0.0);
+
+    float tBottom = raySphereIntersectNearest(worldPos, worldDir, vec3(0.0), bottomRadius);
+    float tTop = raySphereIntersectNearest(worldPos, worldDir, vec3(0.0), topRadius);
+    float tMax = 0.0;
+    if (tBottom < 0.0)
+        tMax = (tTop < 0.0) ? 0.0 : tTop;
+    else
+        tMax = (tTop > 0.0) ? min(tTop, tBottom) : tBottom;
+
+    const float sampleCount = 40.0;
+    const float segmentT = 0.3;
+    vec3 opticalDepth = vec3(0.0);
+    float tPrev = 0.0;
+
+    for (float s = 0.0; s < sampleCount; s += 1.0)
+    {
+        float newT = tMax * ((s + segmentT) / sampleCount);
+        float dt = newT - tPrev;
+        vec3 P = worldPos + worldDir * newT;
+        float height = length(P) - bottomRadius;
+
+        vec3 unusedScat, extinction;
+        sampleMedium(height, uAtmo, unusedScat, extinction);
+        opticalDepth += extinction * dt;
+        tPrev = newT;
+    }
+
+    imageStore(uTransmittanceLut, coord, vec4(exp(-opticalDepth), 1.0));
+}

@@ -1,0 +1,554 @@
+using System.Numerics;
+using ImGuiNET;
+using PmndrsSky.Core;
+using PmndrsSky.Sky;
+
+namespace PmndrsSky.Demos;
+
+public sealed class SkyEditorUI
+{
+    public bool ShowInspector { get; set; } = true;
+    private int _selectedGradeKeyIdx;
+
+    public void Draw(
+        DemoSceneData scene,
+        SkySystem sky,
+        OrbitFlyCamera camera,
+        double fps,
+        Action<DemoId> onSelectDemo,
+        Action onCopyJsonHint)
+    {
+        DrawTopHud(scene, sky, camera, fps, onSelectDemo);
+        if (!ShowInspector) return;
+
+        ImGui.SetNextWindowPos(new Vector2(12, 92), ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSize(new Vector2(360, 740), ImGuiCond.FirstUseEver);
+
+        if (ImGui.Begin("PmndrsSky — Vulkan Studio & Demo Suite", ImGuiWindowFlags.NoCollapse))
+        {
+            DrawDemoSelector(scene, onSelectDemo);
+            DrawDemoSpecificSection(scene, sky, camera);
+            DrawCameraSection(camera);
+            DrawAtmosphereSection(sky);
+            DrawEphemerisSection(scene, sky);
+            DrawMoonAndStarsSection(sky);
+            DrawGradeEditorSection(sky);
+            DrawPostAndTonemapSection(sky, onCopyJsonHint);
+        }
+        ImGui.End();
+    }
+
+    private void DrawTopHud(
+        DemoSceneData scene,
+        SkySystem sky,
+        OrbitFlyCamera camera,
+        double fps,
+        Action<DemoId> onSelectDemo)
+    {
+        ImGui.SetNextWindowPos(new Vector2(12, 12), ImGuiCond.Always);
+        ImGui.SetNextWindowSize(new Vector2(640, 0), ImGuiCond.Always);
+        ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar |
+                                 ImGuiWindowFlags.AlwaysAutoResize |
+                                 ImGuiWindowFlags.NoSavedSettings |
+                                 ImGuiWindowFlags.NoNav;
+
+        if (ImGui.Begin("##TopHud", flags))
+        {
+            var desc = DemoCatalog.All[(int)scene.Id];
+            ImGui.Text($"{desc.Label}   |   {fps:F0} FPS");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("< Prev"))
+            {
+                int prev = ((int)scene.Id - 1 + DemoCatalog.All.Length) % DemoCatalog.All.Length;
+                onSelectDemo((DemoId)prev);
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Next >"))
+            {
+                int next = ((int)scene.Id + 1) % DemoCatalog.All.Length;
+                onSelectDemo((DemoId)next);
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton(ShowInspector ? "Hide [H]" : "Show [H]"))
+            {
+                ShowInspector = !ShowInspector;
+            }
+
+            ImGui.TextDisabled(
+                $"Sun Elev {sky.EvaluatedSunElevationDeg:F1} deg, Az {sky.EvaluatedSunAzimuthDeg:F1} deg  |  " +
+                $"Alt {camera.PlanetAltitudeM:F0} m  |  " +
+                "Drag: Look/Orbit · Wheel: Zoom/Alt · WASD: Move · [Space]: Play");
+        }
+        ImGui.End();
+    }
+
+    private static void DrawDemoSelector(DemoSceneData scene, Action<DemoId> onSelectDemo)
+    {
+        var current = DemoCatalog.All[(int)scene.Id];
+        if (ImGui.CollapsingHeader("1. Translated Demos (All 16 Scenes)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            if (ImGui.BeginCombo("Active Demo", current.Label))
+            {
+                for (int i = 0; i < DemoCatalog.All.Length; i++)
+                {
+                    var d = DemoCatalog.All[i];
+                    bool selected = d.Id == scene.Id;
+                    if (ImGui.Selectable(d.Label, selected))
+                    {
+                        onSelectDemo(d.Id);
+                    }
+                    if (selected) ImGui.SetItemDefaultFocus();
+                }
+                ImGui.EndCombo();
+            }
+            ImGui.TextWrapped(current.Description);
+        }
+    }
+
+    private static void DrawDemoSpecificSection(DemoSceneData scene, SkySystem sky, OrbitFlyCamera camera)
+    {
+        bool hasSpecific = scene.Id is DemoId.SpaceToGround or DemoId.PlanetScale or DemoId.GroundedSkybox or DemoId.FujiSagamiBay ||
+                           scene.LutViewer != LutViewKind.None;
+        if (!hasSpecific) return;
+
+        if (!ImGui.CollapsingHeader("2. Scene-Specific Controls", ImGuiTreeNodeFlags.DefaultOpen))
+            return;
+
+        if (scene.Id is DemoId.SpaceToGround)
+        {
+            if (ImGui.Button("Replay Orbital Descent (400 km -> 300 m)"))
+            {
+                camera.ReplayDescent();
+            }
+            ImGui.ProgressBar(camera.DescentProgress, new Vector2(-1, 0),
+                camera.DescentActive ? $"Descending ({camera.PlanetAltitudeM:F0} m)" : "Free Flight Ready");
+            bool autoExp = scene.DriveDescentExposure;
+            if (ImGui.Checkbox("Altitude-Keyed Auto Exposure", ref autoExp))
+                scene.DriveDescentExposure = autoExp;
+        }
+
+        if (scene.Id is DemoId.PlanetScale or DemoId.SpaceToGround)
+        {
+            ImGui.Text("Quick Altitude Jumps:");
+            if (ImGui.SmallButton("50 m")) { camera.SetMode(CameraControlMode.PlanetFlight); camera.PlanetFlight.SetAltitudeM(50f); }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("2 km")) { camera.SetMode(CameraControlMode.PlanetFlight); camera.PlanetFlight.SetAltitudeM(2_000f); }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("40 km")) { camera.SetMode(CameraControlMode.PlanetFlight); camera.PlanetFlight.SetAltitudeM(40_000f); }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("400 km")) { camera.SetMode(CameraControlMode.PlanetFlight); camera.PlanetFlight.SetAltitudeM(400_000f); }
+        }
+
+        if (scene.Id == DemoId.GroundedSkybox)
+        {
+            float h = scene.GroundedHeight;
+            if (ImGui.SliderFloat("Projection Height (m)", ref h, 0.5f, 30.0f))
+                scene.GroundedHeight = h;
+
+            float r = scene.GroundedRadius;
+            if (ImGui.SliderFloat("Dome Radius (m)", ref r, 40.0f, 1000.0f))
+                scene.GroundedRadius = r;
+
+            bool refl = scene.GroundedReflective;
+            if (ImGui.Checkbox("Mirror Floor (Reflective)", ref refl))
+            {
+                scene.GroundedReflective = refl;
+                sky.Config.MirrorBelowHorizon = refl;
+                sky.MarkCubeDirty();
+            }
+        }
+
+        if (scene.Id == DemoId.FujiSagamiBay)
+        {
+            ImGui.Text("Fuji Print Moods:");
+            if (ImGui.SmallButton("Dusk"))
+            {
+                sky.Config.ManualElevationDeg = -1.5f;
+                sky.Config.Exposure = 24.0f;
+                sky.Config.Turbidity = 2.2f;
+                sky.Config.ToneMapExposure = 1.0f;
+                sky.ApplyTurbidity();
+                sky.MarkSunDirty();
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Haze"))
+            {
+                sky.Config.ManualElevationDeg = 4.0f;
+                sky.Config.Exposure = 22.0f;
+                sky.Config.Turbidity = 2.8f;
+                sky.Config.ToneMapExposure = 0.25f;
+                sky.ApplyTurbidity();
+                sky.MarkSunDirty();
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Night"))
+            {
+                sky.Config.ManualElevationDeg = -7.0f;
+                sky.Config.Exposure = 32.0f;
+                sky.Config.Turbidity = 2.0f;
+                sky.Config.ToneMapExposure = 1.0f;
+                sky.ApplyTurbidity();
+                sky.MarkSunDirty();
+            }
+        }
+
+        if (scene.LutViewer != LutViewKind.None)
+        {
+            float gain = scene.LutGain;
+            if (ImGui.SliderFloat("LUT Gain", ref gain, 0.1f, 20.0f))
+                scene.LutGain = gain;
+
+            if (scene.LutViewer is LutViewKind.AerialPerspectiveRgb or LutViewKind.AerialPerspectiveAlpha)
+            {
+                int slice = scene.LutSliceIndex;
+                int maxSlice = Math.Max(0, sky.AerialPerspectiveDepthSlices - 1);
+                if (ImGui.SliderInt("3D Froxel Slice", ref slice, 0, maxSlice))
+                    scene.LutSliceIndex = slice;
+
+                bool alphaOnly = scene.LutViewer == LutViewKind.AerialPerspectiveAlpha;
+                if (ImGui.Checkbox("Show Transmittance (Alpha)", ref alphaOnly))
+                    scene.LutViewer = alphaOnly ? LutViewKind.AerialPerspectiveAlpha : LutViewKind.AerialPerspectiveRgb;
+            }
+        }
+    }
+
+    private static void DrawCameraSection(OrbitFlyCamera camera)
+    {
+        if (!ImGui.CollapsingHeader("Camera")) return;
+
+        int mode = (int)camera.Mode;
+        if (camera.Mode is not CameraControlMode.SpaceToGroundDescent)
+        {
+            if (ImGui.RadioButton("Orbit", ref mode, (int)CameraControlMode.Orbit)) camera.SetMode(CameraControlMode.Orbit);
+            ImGui.SameLine();
+            if (ImGui.RadioButton("Free-Fly", ref mode, (int)CameraControlMode.FreeFly)) camera.SetMode(CameraControlMode.FreeFly);
+            if (camera.Mode == CameraControlMode.PlanetFlight)
+            {
+                ImGui.SameLine();
+                ImGui.TextDisabled("[PlanetFlight]");
+            }
+        }
+
+        float fov = camera.FovDeg;
+        if (ImGui.SliderFloat("Field of View", ref fov, 20.0f, 100.0f))
+            camera.FovDeg = fov;
+
+        if (camera.Mode == CameraControlMode.Orbit)
+        {
+            bool autoRot = camera.AutoRotate;
+            if (ImGui.Checkbox("Auto Rotate", ref autoRot))
+                camera.AutoRotate = autoRot;
+        }
+        else if (camera.Mode == CameraControlMode.FreeFly)
+        {
+            float spd = camera.FlySpeed;
+            if (ImGui.SliderFloat("Fly Speed (m/s)", ref spd, 2.0f, 2000.0f))
+                camera.FlySpeed = spd;
+        }
+    }
+
+    private static void DrawAtmosphereSection(SkySystem sky)
+    {
+        if (!ImGui.CollapsingHeader("Atmosphere & Scattering")) return;
+
+        var cfg = sky.Config;
+        string[] presetNames = ["Earth", "Mars", "Titan"];
+        int presetIdx = (int)cfg.Preset;
+        if (ImGui.Combo("Planet Preset", ref presetIdx, presetNames, presetNames.Length))
+            sky.SetPreset((SkyPresetKind)presetIdx);
+
+        string[] qualNames = ["Low", "Medium", "High"];
+        int qualIdx = (int)cfg.Quality;
+        if (ImGui.Combo("LUT Quality", ref qualIdx, qualNames, qualNames.Length))
+            sky.SetQuality((SkyQuality)qualIdx);
+
+        float exp = cfg.Exposure;
+        if (ImGui.SliderFloat("Sky Luminance Scale", ref exp, 1.0f, 100.0f))
+        {
+            cfg.Exposure = exp;
+            sky.MarkCubeDirty();
+        }
+
+        float turb = cfg.Turbidity;
+        if (ImGui.SliderFloat("Turbidity (Mie)", ref turb, 0.0f, 6.0f))
+        {
+            cfg.Turbidity = turb;
+            sky.ApplyTurbidity();
+        }
+
+        float mieG = sky.Atmosphere.MiePhaseG;
+        if (ImGui.SliderFloat("Mie Anisotropy (g)", ref mieG, 0.0f, 0.96f))
+        {
+            sky.Atmosphere.MiePhaseG = mieG;
+            sky.MarkAtmosDirty();
+        }
+
+        Vector3 albedo = sky.Atmosphere.GroundAlbedo;
+        if (ImGui.ColorEdit3("Ground Albedo", ref albedo))
+        {
+            sky.Atmosphere.GroundAlbedo = albedo;
+            sky.MarkAtmosDirty();
+        }
+
+        float ms = sky.Atmosphere.MultiScatteringFactor;
+        if (ImGui.SliderFloat("Multi-Scatter Factor", ref ms, 0.0f, 2.5f))
+        {
+            sky.Atmosphere.MultiScatteringFactor = ms;
+            sky.MarkAtmosDirty();
+        }
+
+        bool mirror = cfg.MirrorBelowHorizon;
+        if (ImGui.Checkbox("Mirror Below Horizon", ref mirror))
+        {
+            cfg.MirrorBelowHorizon = mirror;
+            sky.MarkCubeDirty();
+        }
+    }
+
+    private static void DrawEphemerisSection(DemoSceneData scene, SkySystem sky)
+    {
+        if (!ImGui.CollapsingHeader("Solar Ephemeris & Sun")) return;
+
+        var cfg = sky.Config;
+        bool play = scene.AutoPlayTime;
+        if (ImGui.Checkbox("Animate TimeOfDay [Space]", ref play))
+            scene.AutoPlayTime = play;
+
+        if (scene.AutoPlayTime)
+        {
+            float spd = scene.TimeSpeedHoursPerSec;
+            if (ImGui.SliderFloat("Cycle Speed (hr/s)", ref spd, 0.05f, 6.0f))
+                scene.TimeSpeedHoursPerSec = spd;
+        }
+
+        bool manual = cfg.ManualSun;
+        if (ImGui.Checkbox("Manual Sun Angles", ref manual))
+        {
+            cfg.ManualSun = manual;
+            sky.MarkSunDirty();
+        }
+
+        if (cfg.ManualSun)
+        {
+            float elev = cfg.ManualElevationDeg;
+            if (ImGui.SliderFloat("Sun Elevation (deg)", ref elev, -25.0f, 90.0f))
+            {
+                cfg.ManualElevationDeg = elev;
+                sky.MarkSunDirty();
+            }
+            float az = cfg.ManualAzimuthDeg;
+            if (ImGui.SliderFloat("Sun Azimuth (deg)", ref az, 0.0f, 360.0f))
+            {
+                cfg.ManualAzimuthDeg = az;
+                sky.MarkSunDirty();
+            }
+        }
+        else
+        {
+            float tod = cfg.TimeOfDay;
+            if (ImGui.SliderFloat("Time of Day (hr)", ref tod, 0.0f, 24.0f))
+            {
+                cfg.TimeOfDay = tod;
+                sky.MarkSunDirty();
+            }
+            float doy = cfg.DayOfYear;
+            if (ImGui.SliderFloat("Day of Year", ref doy, 1.0f, 365.0f))
+            {
+                cfg.DayOfYear = doy;
+                sky.MarkSunDirty();
+            }
+            float lat = cfg.Latitude;
+            if (ImGui.SliderFloat("Latitude (deg)", ref lat, -89.0f, 89.0f))
+            {
+                cfg.Latitude = lat;
+                sky.MarkSunDirty();
+            }
+        }
+
+        float sunInt = cfg.SunDiscIntensity;
+        if (ImGui.SliderFloat("Sun Disc Intensity", ref sunInt, 0.0f, 40.0f))
+            cfg.SunDiscIntensity = sunInt;
+
+        float sunLight = cfg.SunLightIntensity;
+        if (ImGui.SliderFloat("Sun Light Gain", ref sunLight, 0.0f, 4.0f))
+            cfg.SunLightIntensity = sunLight;
+    }
+
+    private static void DrawMoonAndStarsSection(SkySystem sky)
+    {
+        if (!ImGui.CollapsingHeader("Moon, Stars & Milky Way")) return;
+
+        var cfg = sky.Config;
+        bool moon = cfg.MoonEnabled;
+        if (ImGui.Checkbox("Enable Moon", ref moon))
+        {
+            cfg.MoonEnabled = moon;
+            sky.MarkCubeDirty();
+        }
+
+        if (cfg.MoonEnabled)
+        {
+            float phase = cfg.MoonPhase;
+            if (ImGui.SliderFloat("Moon Phase", ref phase, 0.0f, 1.0f))
+            {
+                cfg.MoonPhase = phase;
+                sky.MarkCubeDirty();
+            }
+            bool phaseShade = cfg.MoonPhaseShading;
+            if (ImGui.Checkbox("Phase Terminator Shading", ref phaseShade))
+            {
+                cfg.MoonPhaseShading = phaseShade;
+                sky.MarkCubeDirty();
+            }
+            float moonInt = cfg.MoonDiscIntensity;
+            if (ImGui.SliderFloat("Moon Disc Brightness", ref moonInt, 0.0f, 8.0f))
+            {
+                cfg.MoonDiscIntensity = moonInt;
+                sky.MarkCubeDirty();
+            }
+            float moonLight = cfg.MoonLightIntensity;
+            if (ImGui.SliderFloat("Moonlight Intensity", ref moonLight, 0.0f, 4.0f))
+                cfg.MoonLightIntensity = moonLight;
+        }
+
+        ImGui.Separator();
+        bool stars = cfg.StarsEnabled;
+        if (ImGui.Checkbox("Enable Starfield (9034 Stars)", ref stars))
+        {
+            cfg.StarsEnabled = stars;
+            sky.MarkCubeDirty();
+        }
+
+        if (cfg.StarsEnabled)
+        {
+            float si = cfg.StarIntensity;
+            if (ImGui.SliderFloat("Star Intensity", ref si, 0.0f, 4.0f)) cfg.StarIntensity = si;
+            float ss = cfg.StarSize;
+            if (ImGui.SliderFloat("Star PSF Size", ref ss, 0.3f, 2.5f)) cfg.StarSize = ss;
+            float stw = cfg.StarTwinkle;
+            if (ImGui.SliderFloat("Scintillation Twinkle", ref stw, 0.0f, 1.0f)) cfg.StarTwinkle = stw;
+            float mw = cfg.MilkyWayIntensity;
+            if (ImGui.SliderFloat("Milky Way Glow", ref mw, 0.0f, 2.5f))
+            {
+                cfg.MilkyWayIntensity = mw;
+                sky.MarkCubeDirty();
+            }
+        }
+    }
+
+    private void DrawGradeEditorSection(SkySystem sky)
+    {
+        if (!ImGui.CollapsingHeader("SkyGrade Keyframe Editor")) return;
+
+        string[] gradeNames = ["None (Physical)", "BlueNight", "Storybook"];
+        int gradeIdx = (int)sky.Config.GradePreset;
+        if (ImGui.Combo("Grade Preset", ref gradeIdx, gradeNames, gradeNames.Length))
+        {
+            sky.SetGradePreset((SkyGradePreset)gradeIdx);
+            _selectedGradeKeyIdx = 0;
+        }
+
+        var grade = sky.ActiveGrade;
+        if (grade == null || grade.Keys.Count == 0)
+        {
+            ImGui.TextDisabled("Select BlueNight or Storybook to edit grading keyframes.");
+            return;
+        }
+
+        _selectedGradeKeyIdx = Math.Clamp(_selectedGradeKeyIdx, 0, grade.Keys.Count - 1);
+        string[] keyLabels = grade.Keys.Select((k, idx) => $"Key {idx}: {k.Elevation:F0} deg").ToArray();
+        ImGui.Combo("Keyframe", ref _selectedGradeKeyIdx, keyLabels, keyLabels.Length);
+
+        var key = grade.Keys[_selectedGradeKeyIdx];
+        bool changed = false;
+
+        float sat = key.Saturation;
+        if (ImGui.SliderFloat("Saturation", ref sat, 0.0f, 2.0f)) { key.Saturation = sat; changed = true; }
+
+        float temp = key.Temperature;
+        if (ImGui.SliderFloat("Temperature", ref temp, -1.0f, 1.0f)) { key.Temperature = temp; changed = true; }
+
+        float hue = key.Hue;
+        if (ImGui.SliderFloat("Hue Shift (deg)", ref hue, -90.0f, 90.0f)) { key.Hue = hue; changed = true; }
+
+        var zen = key.Zones[GradeZoneName.Zenith];
+        Vector3 zenCol = zen.Color;
+        if (ImGui.ColorEdit3("Zenith Tint", ref zenCol)) { zen.Color = zenCol; changed = true; }
+        float zenAmt = zen.Amount;
+        if (ImGui.SliderFloat("Zenith Amount", ref zenAmt, 0.0f, 1.0f)) { zen.Amount = zenAmt; changed = true; }
+
+        var hor = key.Zones[GradeZoneName.Horizon];
+        Vector3 horCol = hor.Color;
+        if (ImGui.ColorEdit3("Horizon Tint", ref horCol)) { hor.Color = horCol; changed = true; }
+        float horAmt = hor.Amount;
+        if (ImGui.SliderFloat("Horizon Amount", ref horAmt, 0.0f, 1.0f)) { hor.Amount = horAmt; changed = true; }
+
+        if (changed)
+        {
+            grade.NotifyChanged();
+            sky.MarkGradeDirty();
+        }
+    }
+
+    private static void DrawPostAndTonemapSection(SkySystem sky, Action onCopyJsonHint)
+    {
+        if (!ImGui.CollapsingHeader("Post-Process, Fog & Tonemap")) return;
+
+        var cfg = sky.Config;
+        string[] postModes = ["None", "Aerial Perspective Haze", "Height Fog"];
+        int pm = (int)cfg.PostMode;
+        if (ImGui.Combo("Post Mode", ref pm, postModes, postModes.Length))
+            cfg.PostMode = (PostProcessMode)pm;
+
+        if (cfg.PostMode == PostProcessMode.AerialPerspectiveHaze)
+        {
+            float hs = cfg.HazeStrength;
+            if (ImGui.SliderFloat("Haze Strength", ref hs, 0.0f, 2.0f)) cfg.HazeStrength = hs;
+
+            string[] policies = ["Auto (AP+Raymarch)", "Aerial Perspective LUT", "Full Raymarch"];
+            int pol = (int)cfg.HazePolicy;
+            if (ImGui.Combo("Haze Policy", ref pol, policies, policies.Length)) cfg.HazePolicy = (HazePolicy)pol;
+
+            bool shafts = cfg.ShadowedHazeShafts;
+            if (ImGui.Checkbox("Volumetric Light Shafts", ref shafts)) cfg.ShadowedHazeShafts = shafts;
+
+            if (cfg.ShadowedHazeShafts)
+            {
+                float md = cfg.ShadowMarchMaxDistM;
+                if (ImGui.SliderFloat("Shaft Distance (m)", ref md, 40.0f, 20000.0f)) cfg.ShadowMarchMaxDistM = md;
+                int st = cfg.ShadowMarchSteps;
+                if (ImGui.SliderInt("Shaft March Steps", ref st, 8, 48)) cfg.ShadowMarchSteps = st;
+            }
+        }
+        else if (cfg.PostMode == PostProcessMode.HeightFog)
+        {
+            float fd = cfg.FogDensity;
+            if (ImGui.SliderFloat("Fog Density", ref fd, 0.0f, 3.0f)) cfg.FogDensity = fd;
+            float fh = cfg.FogHeightFalloffM;
+            if (ImGui.SliderFloat("Height Falloff (m)", ref fh, 5.0f, 500.0f)) cfg.FogHeightFalloffM = fh;
+            float fb = cfg.FogBaseHeightM;
+            if (ImGui.SliderFloat("Base Height (m)", ref fb, -50.0f, 300.0f)) cfg.FogBaseHeightM = fb;
+            float fo = cfg.FogMaxOpacity;
+            if (ImGui.SliderFloat("Max Opacity", ref fo, 0.0f, 1.0f)) cfg.FogMaxOpacity = fo;
+        }
+
+        ImGui.Separator();
+        string[] tmNames = ["ACES Filmic", "AgX", "Neutral", "Linear Clamp"];
+        int tm = (int)cfg.ToneMapper;
+        if (ImGui.Combo("Tone Mapper", ref tm, tmNames, tmNames.Length))
+            cfg.ToneMapper = (ToneMapperMode)tm;
+
+        float tmExp = cfg.ToneMapExposure;
+        if (ImGui.SliderFloat("Camera Exposure", ref tmExp, 0.05f, 3.0f))
+            cfg.ToneMapExposure = tmExp;
+
+        float dither = cfg.DitherStrength;
+        if (ImGui.SliderFloat("Jimenez Dither", ref dither, 0.0f, 2.0f))
+            cfg.DitherStrength = dither;
+
+        if (ImGui.Button("Log Active Preset Summary"))
+        {
+            onCopyJsonHint();
+        }
+    }
+}
