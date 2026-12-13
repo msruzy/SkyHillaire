@@ -1,0 +1,26 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2DArray uSrcMip;
+layout(rgba16f, set = 0, binding = 1) uniform writeonly image2DArray uDstMip;
+
+layout(push_constant) uniform Push {
+    uint dstSize;
+} uPush;
+
+void main()
+{
+    ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);
+    if (coord.x >= int(uPush.dstSize) || coord.y >= int(uPush.dstSize) || coord.z >= 6)
+        return;
+
+    ivec2 p = coord.xy * 2;
+    int f = coord.z;
+    vec4 c = texelFetch(uSrcMip, ivec3(p + ivec2(0, 0), f), 0)
+           + texelFetch(uSrcMip, ivec3(p + ivec2(1, 0), f), 0)
+           + texelFetch(uSrcMip, ivec3(p + ivec2(0, 1), f), 0)
+           + texelFetch(uSrcMip, ivec3(p + ivec2(1, 1), f), 0);
+
+    imageStore(uDstMip, coord, c * 0.25);
+}

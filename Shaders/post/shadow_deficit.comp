@@ -1,0 +1,118 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "../common/atmosphere_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform AtmoUbo {
+    AtmosphereData uAtmo;
+};
+
+layout(std140, set = 0, binding = 1) uniform HazeShadowUbo {
+    mat4 uInvProj;
+    mat4 uCameraWorld;
+    mat4 uLightViewProj;
+    vec4 uCameraPosKm_maxDistM; // xyz = planet-centered km, w = shadow march max distance (m)
+    vec4 uCameraPosWorld_steps; // xyz = world position (m), w = march steps
+} uShad;
+
+layout(set = 0, binding = 2) uniform sampler2D uDepthTex;
+layout(set = 0, binding = 3) uniform sampler2D uTransmittanceLut;
+layout(set = 0, binding = 4) uniform sampler2DShadow uShadowMap;
+layout(rgba16f, set = 0, binding = 5) uniform writeonly image2D uShadowDeficitTex;
+
+void main()
+{
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uShadowDeficitTex);
+    if (coord.x >= size.x || coord.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(coord) + 0.5) / vec2(size);
+    float rawDepth = textureLod(uDepthTex, uv, 0.0).r;
+    bool isSky = rawDepth >= 0.99999;
+
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 viewH = uShad.uInvProj * vec4(ndc, rawDepth, 1.0);
+    vec3 viewPos = viewH.xyz / viewH.w;
+    vec3 rayDirView = normalize(viewPos);
+    vec3 worldDir = normalize((uShad.uCameraWorld * vec4(rayDirView, 0.0)).xyz);
+
+    float distM = isSky ? uShad.uCameraPosKm_maxDistM.w : min(length(viewPos), uShad.uCameraPosKm_maxDistM.w);
+    float steps = max(uShad.uCameraPosWorld_steps.w, 8.0);
+
+    vec3 sunDir = normalize(uAtmo.sunDirection_sunDiscCos.xyz);
+    float cosTheta = dot(sunDir, worldDir);
+    float miePhaseValue = hgPhase(-cosTheta, uAtmo.mieScattering_miePhaseG.w);
+    float rayleighPhaseValue = rayleighPhase(cosTheta);
+
+    float bottomRadius = uAtmo.mieAbsorption_bottomRadius.w;
+    float topRadius = uAtmo.absorptionExtinction_topRadius.w;
+    vec3 camPosKm = uShad.uCameraPosKm_maxDistM.xyz;
+    vec3 camWorldM = uShad.uCameraPosWorld_steps.xyz;
+
+    float hash = fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453);
+    float dtM = distM / steps;
+    float dtKm = dtM * 0.001;
+
+    vec3 deficit = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+    vec3 totalSingleScatter = vec3(0.0);
+
+    for (float s = 0.0; s < steps; s += 1.0)
+    {
+        float tM = (s + hash) * dtM;
+        vec3 sampleWorldM = camWorldM + worldDir * tM;
+        vec4 shadowCoord = uShad.uLightViewProj * vec4(sampleWorldM, 1.0);
+        vec3 proj = shadowCoord.xyz / shadowCoord.w;
+        vec2 suv = proj.xy * 0.5 + 0.5;
+
+        float lit = 1.0;
+        if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0 && proj.z >= 0.0 && proj.z <= 1.0)
+        {
+            lit = texture(uShadowMap, vec3(suv, proj.z - 0.0015));
+        }
+
+        vec3 P = camPosKm + worldDir * (tM * 0.001);
+        float pHeight = length(P);
+        float altitude = pHeight - bottomRadius;
+        vec3 up = P / max(pHeight, 1e-6);
+
+        float densityMie = exp(uAtmo.mieExtinction_mieExpScale.w * altitude);
+        float densityRay = exp(uAtmo.rayleighScattering_rayleighExpScale.w * altitude);
+        float ozo0 = uAtmo.absorptionTent.z * altitude + uAtmo.absorptionTent.y;
+        float ozo1 = uAtmo.absorptionTentExtra.x * altitude + uAtmo.absorptionTent.w;
+        float densityOzo = clamp(altitude < uAtmo.absorptionTent.x ? ozo0 : ozo1, 0.0, 1.0);
+
+        vec3 mieScat = uAtmo.mieScattering_miePhaseG.xyz * densityMie;
+        vec3 rayScat = uAtmo.rayleighScattering_rayleighExpScale.xyz * densityRay;
+        vec3 extinction = uAtmo.mieExtinction_mieExpScale.xyz * densityMie + rayScat + uAtmo.absorptionExtinction_topRadius.xyz * densityOzo;
+        vec3 extSafe = max(extinction, vec3(1e-6));
+        vec3 sampleT = exp(-extinction * dtKm);
+
+        vec2 tUv = transmittanceLutParamsToUv(pHeight, dot(sunDir, up), bottomRadius, topRadius);
+        vec3 Tsun = textureLod(uTransmittanceLut, tUv, 0.0).rgb;
+        vec3 phaseScat = mieScat * miePhaseValue + rayScat * rayleighPhaseValue;
+
+        vec3 S = Tsun * phaseScat;
+        vec3 Sint = (S - S * sampleT) / extSafe;
+        vec3 stepScatter = throughput * Sint;
+        totalSingleScatter += stepScatter;
+        deficit += stepScatter * (1.0 - lit);
+        throughput *= sampleT;
+    }
+
+    float lumScale = uAtmo.absorptionTentExtra.y;
+    if (isSky)
+    {
+        // Sky pixels store absolute occluded radiance deficit
+        imageStore(uShadowDeficitTex, coord, vec4(deficit * lumScale, 1.0));
+    }
+    else
+    {
+        // Geometry pixels store occluded fraction of single-scatter
+        vec3 frac = deficit / max(totalSingleScatter, vec3(1e-6));
+        imageStore(uShadowDeficitTex, coord, vec4(clamp(frac, 0.0, 1.0), 1.0));
+    }
+}

@@ -1,0 +1,117 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "../common/atmosphere_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform AtmoUbo {
+    AtmosphereData uAtmo;
+};
+
+layout(set = 0, binding = 1) uniform sampler2D uTransmittanceLut;
+layout(rgba16f, set = 0, binding = 2) uniform writeonly image2D uMultiScatterLut;
+
+void main()
+{
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uMultiScatterLut);
+    if (coord.x >= size.x || coord.y >= size.y)
+        return;
+
+    vec2 lutSize = vec2(size);
+    vec2 uv = (vec2(coord) + 0.5) / lutSize;
+
+    float bottomRadius = uAtmo.mieAbsorption_bottomRadius.w;
+    float topRadius = uAtmo.absorptionExtinction_topRadius.w;
+
+    float corrU = fromSubUvsToUnit(uv.x, lutSize.x);
+    float corrV = fromSubUvsToUnit(uv.y, lutSize.y);
+    float cosSunZenith = corrU * 2.0 - 1.0;
+    vec3 sunDir = vec3(0.0, sqrt(clamp(1.0 - cosSunZenith * cosSunZenith, 0.0, 1.0)), cosSunZenith);
+
+    float atmThickness = topRadius - bottomRadius - PLANET_RADIUS_OFFSET;
+    float viewHeight = bottomRadius + clamp(corrV + PLANET_RADIUS_OFFSET, 0.0, 1.0) * atmThickness;
+    vec3 worldPos = vec3(0.0, 0.0, viewHeight);
+
+    const float sqrtN = 8.0;
+    const float sampleWeight = (4.0 * PI) / (sqrtN * sqrtN);
+    const float uniformPhase = 1.0 / (4.0 * PI);
+    const float sampleCount = 20.0;
+    const float segmentT = 0.3;
+
+    vec3 totalL = vec3(0.0);
+    vec3 totalMSA = vec3(0.0);
+
+    for (int d = 0; d < 64; d++)
+    {
+        float iF = floor(float(d) / sqrtN);
+        float jF = float(d) - iF * sqrtN;
+        vec3 worldDir = getSphericalDir(iF + 0.5, jF + 0.5, sqrtN);
+
+        vec3 L = vec3(0.0);
+        vec3 throughput = vec3(1.0);
+        vec3 multiScatAs1 = vec3(0.0);
+        float tPrev = 0.0;
+
+        float tBottom = raySphereIntersectNearest(worldPos, worldDir, vec3(0.0), bottomRadius);
+        float tTop = raySphereIntersectNearest(worldPos, worldDir, vec3(0.0), topRadius);
+        float tMax = 0.0;
+        if (tBottom < 0.0)
+            tMax = (tTop < 0.0) ? 0.0 : tTop;
+        else
+            tMax = (tTop > 0.0) ? min(tTop, tBottom) : tBottom;
+
+        for (float s = 0.0; s < sampleCount; s += 1.0)
+        {
+            float newT = tMax * ((s + segmentT) / sampleCount);
+            float dt = newT - tPrev;
+            vec3 P = worldPos + worldDir * newT;
+            float pHeight = length(P);
+            float altitude = pHeight - bottomRadius;
+            vec3 up = P / max(pHeight, 1e-6);
+
+            vec3 scattering, extinction;
+            sampleMedium(altitude, uAtmo, scattering, extinction);
+            vec3 extSafe = max(extinction, vec3(1e-6));
+            vec3 sampleTransmittance = exp(-extinction * dt);
+
+            float sunZenithCos = dot(sunDir, up);
+            vec2 tUv = transmittanceLutParamsToUv(pHeight, sunZenithCos, bottomRadius, topRadius);
+            vec3 transmittanceToSun = textureLod(uTransmittanceLut, tUv, 0.0).rgb;
+
+            float tEarth = raySphereIntersectNearest(P + up * PLANET_RADIUS_OFFSET, sunDir, vec3(0.0), bottomRadius);
+            float earthShadow = (tEarth >= 0.0) ? 0.0 : 1.0;
+
+            vec3 S = earthShadow * transmittanceToSun * (scattering * uniformPhase);
+            vec3 Sint = (S - S * sampleTransmittance) / extSafe;
+            L += throughput * Sint;
+
+            vec3 MSint = (scattering - scattering * sampleTransmittance) / extSafe;
+            multiScatAs1 += throughput * MSint;
+
+            throughput *= sampleTransmittance;
+            tPrev = newT;
+        }
+
+        if (tBottom > 0.0 && tMax == tBottom)
+        {
+            vec3 Pg = worldPos + worldDir * tBottom;
+            float pHeightG = length(Pg);
+            vec3 upG = Pg / max(pHeightG, 1e-6);
+            float sunZenithCosG = dot(sunDir, upG);
+            vec2 tUvG = transmittanceLutParamsToUv(pHeightG, sunZenithCosG, bottomRadius, topRadius);
+            vec3 transmittanceToSunG = textureLod(uTransmittanceLut, tUvG, 0.0).rgb;
+            float NdotL = clamp(dot(upG, normalize(sunDir)), 0.0, 1.0);
+            L += transmittanceToSunG * throughput * NdotL * uAtmo.groundAlbedo_multiScatterFactor.xyz / PI;
+        }
+
+        totalL += L * sampleWeight;
+        totalMSA += multiScatAs1 * sampleWeight;
+    }
+
+    vec3 inScattered = totalL * uniformPhase;
+    vec3 msaFinal = totalMSA * uniformPhase;
+    vec3 oneMinusR = max(vec3(1.0) - msaFinal, vec3(1e-6));
+    imageStore(uMultiScatterLut, coord, vec4(inScattered / oneMinusR, 1.0));
+}

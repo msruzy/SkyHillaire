@@ -1,0 +1,91 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "../common/atmosphere_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform AtmoUbo {
+    AtmosphereData uAtmo;
+};
+
+layout(std140, set = 0, binding = 1) uniform CameraUbo {
+    mat4 uInvProj;
+    mat4 uCameraWorld;
+    vec4 uCameraPosKm_kmPerSlice; // xyz = cameraPosKm (planet-centered), w = kmPerSlice
+    vec4 uDepthParams;            // x = near, y = far, z = apDistanceScale, w = hazeStrength
+} uCam;
+
+layout(set = 0, binding = 2) uniform sampler2D uTransmittanceLut;
+layout(set = 0, binding = 3) uniform sampler2D uMultiScatterLut;
+layout(rgba16f, set = 0, binding = 4) uniform writeonly image3D uAerialPerspectiveLut;
+
+void main()
+{
+    ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 size = imageSize(uAerialPerspectiveLut);
+    if (coord.x >= size.x || coord.y >= size.y || coord.z >= size.z)
+        return;
+
+    float fx = float(coord.x) + 0.5;
+    float fy = float(coord.y) + 0.5;
+    float fz = float(coord.z) + 0.5;
+
+    // Vulkan NDC: x in [-1, 1], y in [-1, 1] (-1 = top of screen)
+    float ndcX = (fx / float(size.x)) * 2.0 - 1.0;
+    float ndcY = (fy / float(size.y)) * 2.0 - 1.0;
+
+    vec4 viewH = uCam.uInvProj * vec4(ndcX, ndcY, 0.5, 1.0);
+    vec3 viewPos = viewH.xyz / viewH.w;
+    vec3 worldDir = normalize((uCam.uCameraWorld * vec4(viewPos, 0.0)).xyz);
+
+    float w = fz / float(size.z);
+    float sliceLin = w * w * float(size.z);
+    float tMax = sliceLin * uCam.uCameraPosKm_kmPerSlice.w;
+
+    vec3 camPosKm = uCam.uCameraPosKm_kmPerSlice.xyz;
+    float bottomRadius = uAtmo.mieAbsorption_bottomRadius.w;
+    float topRadius = uAtmo.absorptionExtinction_topRadius.w;
+    float minHeight = bottomRadius + PLANET_RADIUS_OFFSET;
+
+    // Underground froxel correction (Hillaire RenderCameraVolumePS)
+    vec3 newWorldPos = camPosKm + worldDir * tMax;
+    float newViewHeight = length(newWorldPos);
+    if (newViewHeight <= minHeight)
+    {
+        vec3 groundedPos = normalize(newWorldPos) * (minHeight + 0.001);
+        worldDir = normalize(groundedPos - camPosKm);
+        tMax = length(groundedPos - camPosKm);
+    }
+
+    vec3 startPos = camPosKm;
+    bool valid = moveToTopAtmosphere(startPos, worldDir, topRadius);
+    float lengthToAtmosphere = length(startPos - camPosKm);
+    if (!valid || lengthToAtmosphere > tMax)
+    {
+        imageStore(uAerialPerspectiveLut, coord, vec4(0.0));
+        return;
+    }
+
+    float tMaxMax = max(tMax - lengthToAtmosphere, 0.0);
+    float sliceSampleCount = (float(coord.z) + 1.0) * 2.0;
+
+    RaymarchResult res = integrateScatteredLuminance(
+        startPos,
+        worldDir,
+        normalize(uAtmo.sunDirection_sunDiscCos.xyz),
+        uAtmo,
+        uTransmittanceLut,
+        uMultiScatterLut,
+        sliceSampleCount,
+        false,
+        true,
+        tMaxMax,
+        0.5,
+        true);
+
+    float meanT = (res.transmittance.x + res.transmittance.y + res.transmittance.z) / 3.0;
+    float alpha = clamp(1.0 - meanT, 0.0, 1.0);
+
+    imageStore(uAerialPerspectiveLut, coord, vec4(res.L, alpha));
+}

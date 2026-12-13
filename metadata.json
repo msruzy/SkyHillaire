@@ -1,0 +1,6 @@
+{
+  "name": "PmndrsSky C# / Vortice.Vulkan",
+  "description": "Complete C# + Vortice.Vulkan + SDL3 + ImGui + GLSL port of @pmndrs/sky with interactive source browser.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,82 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform samplerCube uSrcCube;
+layout(rgba16f, set = 0, binding = 1) uniform writeonly image2DArray uDstMip;
+
+layout(push_constant) uniform Push {
+    uint outSize;
+    uint samples;
+    float roughness;
+    float lodBias;
+} uPush;
+
+const float PI = 3.1415926535897932;
+
+vec3 cubeFaceDir(uint face, vec2 xy, float size)
+{
+    float u = (xy.x + 0.5) / size * 2.0 - 1.0;
+    float v = (xy.y + 0.5) / size * 2.0 - 1.0;
+    switch (face)
+    {
+        case 0u: return normalize(vec3( 1.0, -v, -u));
+        case 1u: return normalize(vec3(-1.0, -v,  u));
+        case 2u: return normalize(vec3(   u,  1.0,  v));
+        case 3u: return normalize(vec3(   u, -1.0, -v));
+        case 4u: return normalize(vec3(   u, -v,  1.0));
+        default: return normalize(vec3(  -u, -v, -1.0));
+    }
+}
+
+vec2 hammersley(uint i, uint N)
+{
+    uint bits = i;
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    float rdi = float(bits) * 2.3283064365386963e-10;
+    return vec2(float(i) / float(N), rdi);
+}
+
+void main()
+{
+    ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);
+    if (coord.x >= int(uPush.outSize) || coord.y >= int(uPush.outSize) || coord.z >= 6)
+        return;
+
+    vec3 N = cubeFaceDir(uint(coord.z), vec2(coord.xy), float(uPush.outSize));
+    if (uPush.roughness <= 0.0)
+    {
+        imageStore(uDstMip, coord, vec4(textureLod(uSrcCube, N, 0.0).rgb, 1.0));
+        return;
+    }
+
+    float alpha = uPush.roughness * uPush.roughness;
+    float a2 = alpha * alpha;
+    vec3 up = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(up, N));
+    vec3 B = cross(N, T);
+
+    vec3 col = vec3(0.0);
+    float w = 0.0;
+    for (uint i = 0u; i < uPush.samples; i++)
+    {
+        vec2 xi = hammersley(i, uPush.samples);
+        float invQ = 1.0 / ((1.0 - xi.x) + a2 * xi.x);
+        float NdotL = ((1.0 - xi.x) - a2 * xi.x) * invQ;
+        if (NdotL > 0.0)
+        {
+            float phi = xi.y * 2.0 * PI;
+            float sinT = alpha * 2.0 * sqrt(max(0.0, xi.x * (1.0 - xi.x))) * invQ;
+            vec3 Ld = N * NdotL + (T * cos(phi) + B * sin(phi)) * sinT;
+            float lod = max(log2(a2 * invQ) + uPush.lodBias, 0.0);
+            col += textureLod(uSrcCube, Ld, lod).rgb * NdotL;
+            w += NdotL;
+        }
+    }
+
+    imageStore(uDstMip, coord, vec4(col / max(w, 1e-6), 1.0));
+}
