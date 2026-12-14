@@ -1,0 +1,59 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "water_common.glsl"
+#include "water_sim_common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform SimUbo {
+    SimData S;
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer H0Buffer {
+    vec4 h0[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer SpecABuffer {
+    vec4 specA[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer SpecBBuffer {
+    vec4 specB[];
+};
+
+void main() {
+    uvec3 id = gl_GlobalInvocationID;
+    uint c = id.z;
+    if (id.x >= SIM_N || id.y >= SIM_N || c >= WATER_CASCADES) return;
+
+    uint idx = (c * SIM_N + id.y) * SIM_N + id.x;
+    vec2 k = waveVec(id.x, id.y, S.L[c >> 2u][int(c & 3u)]);
+    float kl = length(k);
+    if (kl < 1e-5) {
+        specA[idx] = vec4(0.0);
+        specB[idx] = vec4(0.0);
+        return;
+    }
+
+    float w0 = 2.0 * PI / S.misc.z;
+    float w = floor(omegaOf(kl) / w0) * w0;
+    float ph = w * S.timeP.x;
+    vec2 e = vec2(cos(ph), sin(ph));
+    vec4 H0 = h0[idx];
+
+    vec2 h = cmul(H0.xy, vec2(e.x, -e.y)) + cmul(H0.zw, e);
+    vec2 ih = mulI(h);
+    float lam = S.misc.x;
+    float ik = 1.0 / kl;
+    vec2 Dx = ih * (lam * k.x * ik);
+    vec2 Dz = ih * (lam * k.y * ik);
+    vec2 jxz = h * (-lam * k.x * k.y * ik);
+    vec2 sx = ih * k.x;
+    vec2 sz = ih * k.y;
+    vec2 jxx = h * (-lam * k.x * k.x * ik);
+    vec2 jzz = h * (-lam * k.y * k.y * ik);
+
+    specA[idx] = vec4(Dx + mulI(Dz), h + mulI(jxz));
+    specB[idx] = vec4(sx + mulI(sz), jxx + mulI(jzz));
+}

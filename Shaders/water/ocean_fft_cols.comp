@@ -1,0 +1,82 @@
+#version 450
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+const uint N = 256u;
+const uint LOGN = 8u;
+const float PI = 3.1415926535897932;
+
+shared vec4 wa[256];
+shared vec4 wb[256];
+
+layout(std430, set = 0, binding = 0) readonly buffer InABuffer {
+    vec4 inA[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer InBBuffer {
+    vec4 inB[];
+};
+
+layout(rgba16f, set = 0, binding = 2) uniform writeonly image2DArray dispOut;
+layout(rgba16f, set = 0, binding = 3) uniform writeonly image2DArray derivOut;
+layout(rgba16f, set = 0, binding = 4) uniform writeonly image2DArray momOut;
+
+vec2 cmul(vec2 a, vec2 b) {
+    return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+uint bitrev(uint i) {
+    return bitfieldReverse(i) >> (32u - LOGN);
+}
+
+void butterflies(uint t) {
+    for (uint s = 0u; s < LOGN; s++) {
+        uint halfLen = 1u << s;
+        uint pos = t & (halfLen - 1u);
+        uint i0 = ((t >> s) << (s + 1u)) + pos;
+        uint i1 = i0 + halfLen;
+        float ang = PI * float(pos) / float(halfLen);
+        vec2 w = vec2(cos(ang), sin(ang));
+        vec4 a0 = wa[i0];
+        vec4 a1 = wa[i1];
+        vec4 b0 = wb[i0];
+        vec4 b1 = wb[i1];
+        vec4 ta = vec4(cmul(a1.xy, w), cmul(a1.zw, w));
+        vec4 tb = vec4(cmul(b1.xy, w), cmul(b1.zw, w));
+        wa[i0] = a0 + ta;
+        wa[i1] = a0 - ta;
+        wb[i0] = b0 + tb;
+        wb[i1] = b0 - tb;
+        memoryBarrierShared();
+        barrier();
+    }
+}
+
+void emit(uint x, uint y, uint c, vec4 a, vec4 b) {
+    ivec3 p = ivec3(int(x), int(y), int(c));
+    imageStore(dispOut, p, vec4(a.x, a.z, a.y, a.w));
+    imageStore(derivOut, p, b);
+    imageStore(momOut, p, vec4(b.x * b.x, b.y * b.y, b.x * b.y, 0.0));
+}
+
+void main() {
+    uint x = gl_WorkGroupID.x;
+    uint c = gl_WorkGroupID.z;
+    uint t = gl_LocalInvocationIndex;
+    uint e0 = t;
+    uint e1 = t + N / 2u;
+    uint i0 = (c * N + e0) * N + x;
+    uint i1 = (c * N + e1) * N + x;
+
+    wa[bitrev(e0)] = inA[i0];
+    wa[bitrev(e1)] = inA[i1];
+    wb[bitrev(e0)] = inB[i0];
+    wb[bitrev(e1)] = inB[i1];
+    memoryBarrierShared();
+    barrier();
+
+    butterflies(t);
+
+    emit(x, e0, c, wa[e0], wb[e0]);
+    emit(x, e1, c, wa[e1], wb[e1]);
+}

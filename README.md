@@ -1,6 +1,6 @@
 # PmndrsSky — Single-Project C# + Vortice.Vulkan + SDL3 + ImGui + GLSL Port
 
-Complete single-project C# & `#version 450` GLSL port of [pmndrs/sky](https://github.com/pmndrs/sky) built on **.NET 10**, **Vortice.Vulkan 3.4** (Vulkan 1.3 Dynamic Rendering & Synchronization2), **Vortice.VulkanMemoryAllocator (VMA)**, **SDL3 (`ppy.SDL3-CS`)**, **Dear ImGui (`ImGui.NET`)**, and runtime GLSL compilation via **Vortice.ShaderCompiler (`shaderc`)**.
+Complete single-project C# & `#version 450` GLSL port of [pmndrs/sky](https://github.com/pmndrs/sky) and [nathan-hekman/html-water-effect](https://github.com/nathan-hekman/html-water-effect) built on **.NET 10**, **Vortice.Vulkan 3.4** (Vulkan 1.3 Dynamic Rendering & Synchronization2), **Vortice.VulkanMemoryAllocator (VMA)**, **SDL3 (`ppy.SDL3-CS`)**, **Dear ImGui (`ImGui.NET`)**, and runtime GLSL compilation via **Vortice.ShaderCompiler (`shaderc`)**.
 
 ## Single-Project Structure (`PmndrsSky.csproj`)
 
@@ -8,7 +8,8 @@ Complete single-project C# & `#version 450` GLSL port of [pmndrs/sky](https://gi
 - `Core/` — Physical atmosphere parameters (`Earth`, `Mars`, `Titan`), LUT quality tiers, NOAA `SolarPosition`, CPU `SunTransmittance`, and `SkyGrade` keyframed 3D grading tables (`BlueNight`, `Storybook`).
 - `Stars/` — Equatorial/sidereal transforms (`Celestial`), 9,034-star catalog (`StarCatalog`), and `MilkyWayGenerator` (1024x512 RGBA16F).
 - `Sky/` — `SkySystem`, `SkyConfig`, `SkyUniforms`, and `VulkanPipelineUtils` driving Transmittance, Multi-Scatter, SkyView, 3D Aerial Perspective Froxel LUT, SkyCube + PMREM mip/FIS/integration, Starfield PSF sprites, Shadow Deficit light shafts, Haze/Height Fog post-processing, and ACES/AgX/Neutral/Linear tonemapping + Jimenez 2014 dither.
-- `Demos/` — Full unified port of every `@pmndrs/sky` demo scene (`DemoId`, `DemoScenes`, `MeshPrimitives`, `OrbitFlyCamera`, `PlanetFlightControls`, `SkyEditorUI`, `Program`):
+- `Water/` — `WaterOceanDemo`, `WaterConfig`, and `WaterUniforms` implementing a 6-cascade 256x256 Tessendorf JONSWAP/Pierson-Moskowitz/Phillips IFFT wave simulation, 1024x1024 ping-pong world-space foam clipmaps, LEAN glitter shading, 160km CDLOD quadtree mesh with reverse-Z depth & 4x MSAA, 2-layer anti-aliased clouds + Hillaire sky, compute bloom, and AgX tonemapping.
+- `Demos/` — Full unified port of all 16 `@pmndrs/sky` demo scenes plus Demo 17 (`HtmlWaterEffect`) in a single demo switcher (`DemoId`, `DemoScenes`, `MeshPrimitives`, `OrbitFlyCamera`, `PlanetFlightControls`, `SkyEditorUI`, `Program`):
   - **01/02/C1/React**: Baked Sky & PBR/Mirror Spheres
   - **03/C2**: Aerial-Perspective Terrain Cones (1.5 km..50 km)
   - **04**: Live Sky (continuous time-of-day rebake)
@@ -22,7 +23,8 @@ Complete single-project C# & `#version 450` GLSL port of [pmndrs/sky](https://gi
   - **C4**: Paris City Scale (~2 km grid + central lattice spire)
   - **Fuji**: Sagami Bay Water Plane + Mt. Fuji Heightfield + Coastal Ridges + Enoshima
   - **10..13**: Transmittance, Multi-Scatter, Sky-View, and 3D Aerial Perspective LUT Visualizers
-- `Shaders/` — Pure `#version 450` GLSL shaders (`common/`, `luts/`, `sky/`, `pmrem/`, `scene/`, `post/`, `imgui/`).
+  - **17 (HtmlWaterEffect)**: 6-Cascade IFFT Ocean + Clipmap Foam + CDLOD 160km Mesh + 2-Layer AA Clouds + AgX Bloom
+- `Shaders/` — Pure `#version 450` GLSL shaders (`common/`, `luts/`, `sky/`, `pmrem/`, `scene/`, `post/`, `water/`, `imgui/`).
 
 ## Build & Run
 

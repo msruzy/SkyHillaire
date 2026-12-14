@@ -1,0 +1,78 @@
+#version 450
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+const uint N = 256u;
+const uint LOGN = 8u;
+const float PI = 3.1415926535897932;
+
+shared vec4 wa[256];
+shared vec4 wb[256];
+
+layout(std430, set = 0, binding = 0) readonly buffer InABuffer {
+    vec4 inA[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer InBBuffer {
+    vec4 inB[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer OutABuffer {
+    vec4 outA[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer OutBBuffer {
+    vec4 outB[];
+};
+
+vec2 cmul(vec2 a, vec2 b) {
+    return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+uint bitrev(uint i) {
+    return bitfieldReverse(i) >> (32u - LOGN);
+}
+
+void butterflies(uint t) {
+    for (uint s = 0u; s < LOGN; s++) {
+        uint halfLen = 1u << s;
+        uint pos = t & (halfLen - 1u);
+        uint i0 = ((t >> s) << (s + 1u)) + pos;
+        uint i1 = i0 + halfLen;
+        float ang = PI * float(pos) / float(halfLen);
+        vec2 w = vec2(cos(ang), sin(ang));
+        vec4 a0 = wa[i0];
+        vec4 a1 = wa[i1];
+        vec4 b0 = wb[i0];
+        vec4 b1 = wb[i1];
+        vec4 ta = vec4(cmul(a1.xy, w), cmul(a1.zw, w));
+        vec4 tb = vec4(cmul(b1.xy, w), cmul(b1.zw, w));
+        wa[i0] = a0 + ta;
+        wa[i1] = a0 - ta;
+        wb[i0] = b0 + tb;
+        wb[i1] = b0 - tb;
+        memoryBarrierShared();
+        barrier();
+    }
+}
+
+void main() {
+    uint base = (gl_WorkGroupID.z * N + gl_WorkGroupID.x) * N;
+    uint t = gl_LocalInvocationIndex;
+    uint e0 = t;
+    uint e1 = t + N / 2u;
+
+    wa[bitrev(e0)] = inA[base + e0];
+    wa[bitrev(e1)] = inA[base + e1];
+    wb[bitrev(e0)] = inB[base + e0];
+    wb[bitrev(e1)] = inB[base + e1];
+    memoryBarrierShared();
+    barrier();
+
+    butterflies(t);
+
+    outA[base + e0] = wa[e0];
+    outA[base + e1] = wa[e1];
+    outB[base + e0] = wb[e0];
+    outB[base + e1] = wb[e1];
+}

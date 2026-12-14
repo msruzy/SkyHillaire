@@ -1,0 +1,98 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "water_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform FrameUbo {
+    FrameData F;
+};
+
+layout(set = 0, binding = 1) uniform sampler2D transLUT;
+layout(set = 0, binding = 2) uniform sampler2D msLUT;
+layout(rgba16f, set = 0, binding = 3) uniform writeonly image2D dst;
+
+vec3 sampleTrans(float r, float mu) {
+    return textureLod(transLUT, transRMuToUV(r, mu), 0.0).rgb;
+}
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (float(id.x) >= WATER_SKY_W || float(id.y) >= WATER_SKY_H) return;
+
+    vec2 uv = (vec2(id) + 0.5) / vec2(WATER_SKY_W, WATER_SKY_H);
+    uv = vec2(fromSubUvsToUnit(uv.x, WATER_SKY_W), fromSubUvsToUnit(uv.y, WATER_SKY_H));
+
+    float haze = F.atmo.x;
+    float r = RG + F.atmo.y;
+    float vHorizon = rhoOf(r);
+    float cosBeta = vHorizon / r;
+    float beta = acos(clamp(cosBeta, -1.0, 1.0));
+    float zha = PI - beta;
+
+    float vza;
+    if (uv.y < 0.5) {
+        float coord = 2.0 * uv.y;
+        coord = 1.0 - coord;
+        coord *= coord;
+        coord = 1.0 - coord;
+        vza = zha * coord;
+    } else {
+        float coord = uv.y * 2.0 - 1.0;
+        coord *= coord;
+        vza = zha + beta * coord;
+    }
+
+    float vzc = cos(vza);
+    float vzs = sin(vza);
+    float cx = uv.x * uv.x;
+    float lvc = -(cx * 2.0 - 1.0);
+    float lvs = sqrt(max(0.0, 1.0 - lvc * lvc));
+    vec3 rd = vec3(vzs * lvc, vzc, vzs * lvs);
+
+    float smu = F.sunDir.y;
+    vec3 sun = vec3(sqrt(max(0.0, 1.0 - smu * smu)), smu, 0.0);
+    vec3 ro = vec3(0.0, r, 0.0);
+    vec2 tTop = raySphere(ro, rd, RT);
+    vec2 tGr = raySphere(ro, rd, RG);
+    float tMax = tTop.y;
+    if (tGr.x > 0.0) tMax = tGr.x;
+
+    float cosT = dot(rd, sun);
+    float pR = phaseRayleigh(cosT);
+    float pM = phaseMie(cosT, 0.84);
+    vec3 L = vec3(0.0);
+    vec3 T = vec3(1.0);
+    const uint STEPS = 48u;
+    float tPrev = 0.0;
+
+    for (uint i = 0u; i < STEPS; i++) {
+        float fa = (float(i) + 1.0) / float(STEPS);
+        float tn = tMax * fa * fa;
+        float dt = tn - tPrev;
+        float t = tPrev + dt * 0.3;
+        tPrev = tn;
+
+        vec3 p = ro + rd * t;
+        float pr = length(p);
+        float h = pr - RG;
+        Medium m = medium(h, haze);
+        float pmu = dot(p, sun) / pr;
+        vec3 sunT = sampleTrans(pr, pmu);
+        if (sunBelowHorizon(pr, pmu)) sunT = vec3(0.0);
+
+        vec2 msuv = vec2(
+            fromUnitToSubUvs(pmu * 0.5 + 0.5, MS_SIZE),
+            fromUnitToSubUvs(clamp(h / (RT - RG), 0.0, 1.0), MS_SIZE)
+        );
+        vec3 ms = textureLod(msLUT, msuv, 0.0).rgb;
+        vec3 S = sunT * (m.rayS * pR + vec3(m.mieS * pM)) + ms * (m.rayS + vec3(m.mieS));
+        vec3 Ts = exp(-m.ext * dt);
+        vec3 ext = max(m.ext, vec3(1e-9));
+        L += T * (S - S * Ts) / ext;
+        T *= Ts;
+    }
+
+    imageStore(dst, ivec2(id), vec4(L, 1.0));
+}

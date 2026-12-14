@@ -5,6 +5,7 @@ using Vortice.ShaderCompiler;
 using Vortice.Vulkan;
 using PmndrsSky.Core;
 using PmndrsSky.Sky;
+using PmndrsSky.Water;
 using static SDL.SDL_EventType;
 using static SDL.SDL_Scancode;
 using static Vortice.Vulkan.Vulkan;
@@ -60,17 +61,19 @@ public sealed unsafe class PmndrsSkyApp : Application
     private readonly OrbitFlyCamera _camera = new();
     private readonly SkyEditorUI _ui = new();
     private DemoSceneData _activeScene = null!;
+    private WaterOceanDemo? _waterDemo;
 
     // Input & timing
     private readonly HashSet<SDL_Scancode> _pressedKeys = [];
     private bool _leftDrag;
     private bool _rightDrag;
     private bool _middleDrag;
+    private float _lastDt = 1.0f / 60.0f;
     private double _fpsAccum;
     private int _fpsFrames;
     private double _fpsDisplay = 60.0;
 
-    public override string Name => "PmndrsSky — C# + Vortice.Vulkan + SDL3 + ImGui (All 16 Demos)";
+    public override string Name => "PmndrsSky — C# + Vortice.Vulkan + SDL3 + ImGui (All 17 Demos)";
 
     public PmndrsSkyApp() : base(1600, 900)
     {
@@ -113,7 +116,16 @@ public sealed unsafe class PmndrsSkyApp : Application
         _device.WaitIdle();
         _activeScene?.DisposeCustomMeshes();
         _activeScene = DemoScenes.Build(id, _assets, _sky, _camera);
-        _sky.UpdateCelestialState(0.0, _camera.PlanetAltitudeM);
+        if (id == DemoId.HtmlWaterEffect)
+        {
+            VkExtent2D ext = _device.Swapchain.Extent;
+            _waterDemo ??= new WaterOceanDemo(_device, _compiler, ext.width, ext.height);
+            _waterDemo.ResetSimulationState();
+        }
+        else
+        {
+            _sky.UpdateCelestialState(0.0, _camera.PlanetAltitudeM);
+        }
     }
 
     private void CreateScenePipelines()
@@ -339,6 +351,7 @@ public sealed unsafe class PmndrsSkyApp : Application
 
         _sky.ResizeScreenTargets(width, height);
         _sky.BindSceneTargets(_hdrSceneColor.View, _hdrSceneDepth.View, _shadowMap.View);
+        _waterDemo?.ResizeScreenTargets(width, height);
     }
 
     protected override void OnResize(int width, int height)
@@ -427,6 +440,7 @@ public sealed unsafe class PmndrsSkyApp : Application
     protected override void OnTick(double deltaTimeSeconds, double totalTimeSeconds)
     {
         float dt = (float)deltaTimeSeconds;
+        _lastDt = dt;
         _fpsAccum += deltaTimeSeconds;
         _fpsFrames++;
         if (_fpsAccum >= 0.4)
@@ -436,8 +450,10 @@ public sealed unsafe class PmndrsSkyApp : Application
             _fpsFrames = 0;
         }
 
-        // Time animation
-        if (_activeScene.AutoPlayTime)
+        bool isWaterDemo = _activeScene.Id == DemoId.HtmlWaterEffect;
+
+        // Time animation (PmndrsSky demos only)
+        if (!isWaterDemo && _activeScene.AutoPlayTime)
         {
             _sky.Config.TimeOfDay = (_sky.Config.TimeOfDay + dt * _activeScene.TimeSpeedHoursPerSec) % 24.0f;
             _sky.MarkSunDirty();
@@ -454,7 +470,10 @@ public sealed unsafe class PmndrsSkyApp : Application
         bool boost = !wantKbd && (_pressedKeys.Contains(SDL_SCANCODE_LSHIFT) || _pressedKeys.Contains(SDL_SCANCODE_RSHIFT));
 
         _camera.Update(dt, fwd, right, up, boost, _sky.Config, _activeScene.DriveDescentExposure);
-        _sky.UpdateCelestialState(totalTimeSeconds, _camera.PlanetAltitudeM);
+        if (!isWaterDemo)
+        {
+            _sky.UpdateCelestialState(totalTimeSeconds, _camera.PlanetAltitudeM);
+        }
 
         // Build ImGui frame
         _imgui.BeginFrame(dt);
@@ -463,7 +482,7 @@ public sealed unsafe class PmndrsSkyApp : Application
             Log.Info($"[PmndrsSky] Demo={_activeScene.Id} Preset={_sky.Config.Preset} Time={_sky.Config.TimeOfDay:F2}h " +
                      $"Elev={_sky.EvaluatedSunElevationDeg:F1}deg Az={_sky.EvaluatedSunAzimuthDeg:F1}deg " +
                      $"Turb={_sky.Config.Turbidity:F2} Post={_sky.Config.PostMode} TM={_sky.Config.ToneMapper}");
-        });
+        }, _waterDemo);
 
         _device.RenderFrame(
             (cmd, swapImg, swapView, extent, frameIdx) => RenderScene(cmd, swapImg, swapView, extent, frameIdx),
@@ -472,6 +491,25 @@ public sealed unsafe class PmndrsSkyApp : Application
 
     private void RenderScene(VkCommandBuffer cmd, VkImage swapImg, VkImageView swapView, VkExtent2D extent, uint frameIdx)
     {
+        if (_activeScene.Id == DemoId.HtmlWaterEffect && _waterDemo != null)
+        {
+            _device.TransitionImageLayout(
+                cmd, swapImg,
+                VkImageLayout.Undefined, VkImageLayout.ColorAttachmentOptimal,
+                0, VkAccessFlags2.ColorAttachmentWrite,
+                VkPipelineStageFlags2.TopOfPipe, VkPipelineStageFlags2.ColorAttachmentOutput);
+
+            _waterDemo.UpdateAndRender(cmd, swapView, extent, frameIdx, _lastDt, _camera);
+            _imgui.Render(cmd, swapView, extent, frameIdx);
+
+            _device.TransitionImageLayout(
+                cmd, swapImg,
+                VkImageLayout.ColorAttachmentOptimal, VkImageLayout.PresentSrcKHR,
+                VkAccessFlags2.ColorAttachmentWrite, 0,
+                VkPipelineStageFlags2.ColorAttachmentOutput, VkPipelineStageFlags2.BottomOfPipe);
+            return;
+        }
+
         float aspect = extent.height > 0 ? (float)extent.width / extent.height : 1.0f;
         _camera.BuildMatrices(aspect, out _, out _, out Matrix4x4 viewProj, out Matrix4x4 invProj, out Matrix4x4 camWorld, out Matrix4x4 viewProjNoTrans);
 
@@ -729,6 +767,7 @@ public sealed unsafe class PmndrsSkyApp : Application
             if (_groundedLayout != VkDescriptorSetLayout.Null) api.vkDestroyDescriptorSetLayout(_groundedLayout);
 
             _imgui?.Dispose();
+            _waterDemo?.Dispose();
             _assets?.Dispose();
             _sky?.Dispose();
             _hdrSceneColor?.Dispose();

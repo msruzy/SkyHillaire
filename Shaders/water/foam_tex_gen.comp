@@ -1,0 +1,61 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "water_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(rgba8, set = 0, binding = 0) uniform writeonly image2D dst;
+
+const float FOAM_SIZE = 512.0;
+
+vec2 h2(ivec2 i, uint salt) {
+    uint h = pcgHash((uint(i.x) * 73856093u) ^ pcgHash(uint(i.y) * 19349663u + salt));
+    uint h2v = pcgHash(h + 0x9e3779b9u);
+    return vec2(float(h >> 8u), float(h2v >> 8u)) / 16777216.0;
+}
+
+float bubbles(vec2 uv, int period, uint salt, float rmin, float rmax) {
+    vec2 w = vec2(pfbm(uv * float(period) * 0.5, period / 2, 3),
+                  pfbm(uv * float(period) * 0.5 + 17.0, period / 2, 3));
+    vec2 p = uv * float(period) + w * 0.9;
+    ivec2 ip = ivec2(floor(p));
+    vec2 fp = p - floor(p);
+    float v = 9.0;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            ivec2 o = ivec2(i, j);
+            ivec2 cell = ((ip + o) % period + period) % period;
+            vec2 hh = h2(cell, salt);
+            vec2 r = vec2(o) + hh * 0.9 + 0.05 - fp;
+            float rad = mix(rmin, rmax, h2(cell, salt + 7u).x);
+            v = min(v, length(r) / rad);
+        }
+    }
+    return smoothstep(0.8, 1.25, v);
+}
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (id.x >= 512u || id.y >= 512u) return;
+
+    vec2 uv = (vec2(id) + 0.5) / FOAM_SIZE;
+    vec2 w1 = vec2(pfbm(uv * 5.0, 5, 3), pfbm(uv * 5.0 + vec2(3.7, 9.1), 5, 3));
+    float m1 = smoothstep(-0.14, 0.06, pfbm(uv * 10.0 + w1 * 1.4, 10, 5));
+    vec2 w2 = vec2(pfbm(uv * 12.0 + 1.3, 12, 2), pfbm(uv * 12.0 + 7.9, 12, 2));
+    float m2 = smoothstep(-0.16, 0.04, pfbm(uv * 27.0 + w2 * 0.9, 27, 4));
+    float b3 = bubbles(uv, 29, 37u, 0.06, 0.45);
+    float b4 = bubbles(uv, 61, 53u, 0.05, 0.42);
+    float dens = pfbm(uv * 4.0, 4, 5) * 0.5 + 0.5;
+    float fineD = pfbm(uv * 16.0, 16, 3) * 0.5 + 0.5;
+    float big = m1 * (0.55 + 0.45 * m2) * (0.75 + 0.25 * b3);
+    float fine = 0.45 + 0.55 * b3 * (0.7 + 0.3 * b4);
+    float streak = pfbm(uv * vec2(4.0, 16.0), 4, 5) * 0.5 + 0.5;
+
+    imageStore(dst, ivec2(id), vec4(
+        clamp(big * 0.6 + dens * 0.4, 0.0, 1.0),
+        clamp(fine * 0.8 + fineD * 0.2, 0.0, 1.0),
+        dens,
+        streak
+    ));
+}

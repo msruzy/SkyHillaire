@@ -1,0 +1,33 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "water_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform AtmoUbo {
+    vec4 haze; // x = mie multiplier
+} A;
+
+layout(rgba16f, set = 0, binding = 1) uniform writeonly image2D dst;
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (float(id.x) >= TRANS_W || float(id.y) >= TRANS_H) return;
+
+    vec2 uv = (vec2(id) + 0.5) / vec2(TRANS_W, TRANS_H);
+    vec2 rm = transUVToRMu(uv);
+    vec3 ro = vec3(0.0, rm.x, 0.0);
+    vec3 rd = vec3(sqrt(max(0.0, 1.0 - rm.y * rm.y)), rm.y, 0.0);
+    float tMax = raySphere(ro, rd, RT).y;
+
+    vec3 od = vec3(0.0);
+    const uint STEPS = 64u;
+    float dt = tMax / float(STEPS);
+    for (uint i = 0u; i < STEPS; i++) {
+        vec3 p = ro + rd * ((float(i) + 0.5) * dt);
+        od += medium(length(p) - RG, A.haze.x).ext * dt;
+    }
+
+    imageStore(dst, ivec2(id), vec4(exp(-od), 1.0));
+}

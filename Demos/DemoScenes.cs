@@ -161,6 +161,9 @@ public static class DemoScenes
             case DemoId.LutAerialPerspective:
                 BuildLutViewer(scene, sky, camera, LutViewKind.AerialPerspectiveRgb);
                 break;
+            case DemoId.HtmlWaterEffect:
+                BuildHtmlWaterEffect(scene, camera);
+                break;
         }
 
         sky.MarkAtmosDirty();
@@ -767,6 +770,24 @@ public static class DemoScenes
         scene.LutGain = kind == LutViewKind.AerialPerspectiveRgb ? 2.5f : 1.0f;
         scene.CastShadows = false;
         camera.ConfigureOrbit(new Vector3(0.0f, 6.0f, 10.0f), new Vector3(0.0f, 3.0f, -50.0f), 60.0f, 0.5f, 100_000.0f);
+    }
+
+    // -------------------------------------------------------------------------
+    // 17: HTML Water Effect (FFT Ocean + Clipmap Foam + CDLOD + 2-Layer Clouds)
+    // -------------------------------------------------------------------------
+    private static void BuildHtmlWaterEffect(DemoSceneData scene, OrbitFlyCamera camera)
+    {
+        scene.RenderSkyDome = false;
+        scene.CastShadows = false;
+        float pitchRad = 5.5f * (MathF.PI / 180.0f);
+        camera.ConfigureFreeFly(
+            new Vector3(0.0f, 2.4f, 0.0f),
+            new Vector3(0.0f, 2.4f - 100.0f * MathF.Sin(pitchRad), -100.0f * MathF.Cos(pitchRad)),
+            fovDeg: 58.0f,
+            nearPlane: 0.05f,
+            farPlane: 200_000.0f,
+            speed: 12.0f,
+            minFloorY: -25.0f);
     }
 
     private static Matrix4x4 ScaleTrans(float sx, float sy, float sz, float tx, float ty, float tz)

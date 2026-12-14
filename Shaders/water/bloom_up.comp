@@ -1,0 +1,34 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D src;
+layout(set = 0, binding = 1) uniform sampler2D baseTex;
+layout(rgba16f, set = 0, binding = 2) uniform writeonly image2D dst;
+
+layout(push_constant) uniform Push {
+    vec4 texel; // xy = 1/src size, z = radius, w = weight
+} U;
+
+vec3 tap(vec2 uv) {
+    return textureLod(src, uv, 0.0).rgb;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dims = imageSize(dst);
+    if (gid.x >= dims.x || gid.y >= dims.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(dims);
+    vec2 t = U.texel.xy * U.texel.z;
+
+    vec3 o = tap(uv) * 4.0;
+    o += (tap(uv + vec2(-t.x, 0.0)) + tap(uv + vec2(t.x, 0.0)) +
+          tap(uv + vec2(0.0, -t.y)) + tap(uv + vec2(0.0, t.y))) * 2.0;
+    o += tap(uv + vec2(-t.x, -t.y)) + tap(uv + vec2(t.x, -t.y)) +
+         tap(uv + vec2(-t.x,  t.y)) + tap(uv + vec2(t.x,  t.y));
+
+    vec4 color = vec4(o * (U.texel.w / 16.0), 1.0);
+    color += texelFetch(baseTex, gid, 0);
+    imageStore(dst, gid, color);
+}

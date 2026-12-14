@@ -2,6 +2,7 @@ using System.Numerics;
 using ImGuiNET;
 using PmndrsSky.Core;
 using PmndrsSky.Sky;
+using PmndrsSky.Water;
 
 namespace PmndrsSky.Demos;
 
@@ -16,9 +17,10 @@ public sealed class SkyEditorUI
         OrbitFlyCamera camera,
         double fps,
         Action<DemoId> onSelectDemo,
-        Action onCopyJsonHint)
+        Action onCopyJsonHint,
+        WaterOceanDemo? waterDemo = null)
     {
-        DrawTopHud(scene, sky, camera, fps, onSelectDemo);
+        DrawTopHud(scene, sky, camera, fps, onSelectDemo, waterDemo);
         if (!ShowInspector) return;
 
         ImGui.SetNextWindowPos(new Vector2(12, 92), ImGuiCond.FirstUseEver);
@@ -27,13 +29,22 @@ public sealed class SkyEditorUI
         if (ImGui.Begin("PmndrsSky — Vulkan Studio & Demo Suite", ImGuiWindowFlags.NoCollapse))
         {
             DrawDemoSelector(scene, onSelectDemo);
-            DrawDemoSpecificSection(scene, sky, camera);
-            DrawCameraSection(camera);
-            DrawAtmosphereSection(sky);
-            DrawEphemerisSection(scene, sky);
-            DrawMoonAndStarsSection(sky);
-            DrawGradeEditorSection(sky);
-            DrawPostAndTonemapSection(sky, onCopyJsonHint);
+
+            if (scene.Id == DemoId.HtmlWaterEffect && waterDemo != null)
+            {
+                DrawWaterOceanSection(waterDemo, camera);
+                DrawCameraSection(camera);
+            }
+            else
+            {
+                DrawDemoSpecificSection(scene, sky, camera);
+                DrawCameraSection(camera);
+                DrawAtmosphereSection(sky);
+                DrawEphemerisSection(scene, sky);
+                DrawMoonAndStarsSection(sky);
+                DrawGradeEditorSection(sky);
+                DrawPostAndTonemapSection(sky, onCopyJsonHint);
+            }
         }
         ImGui.End();
     }
@@ -43,10 +54,11 @@ public sealed class SkyEditorUI
         SkySystem sky,
         OrbitFlyCamera camera,
         double fps,
-        Action<DemoId> onSelectDemo)
+        Action<DemoId> onSelectDemo,
+        WaterOceanDemo? waterDemo)
     {
         ImGui.SetNextWindowPos(new Vector2(12, 12), ImGuiCond.Always);
-        ImGui.SetNextWindowSize(new Vector2(640, 0), ImGuiCond.Always);
+        ImGui.SetNextWindowSize(new Vector2(680, 0), ImGuiCond.Always);
         ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar |
                                  ImGuiWindowFlags.AlwaysAutoResize |
                                  ImGuiWindowFlags.NoSavedSettings |
@@ -74,10 +86,21 @@ public sealed class SkyEditorUI
                 ShowInspector = !ShowInspector;
             }
 
-            ImGui.TextDisabled(
-                $"Sun Elev {sky.EvaluatedSunElevationDeg:F1} deg, Az {sky.EvaluatedSunAzimuthDeg:F1} deg  |  " +
-                $"Alt {camera.PlanetAltitudeM:F0} m  |  " +
-                "Drag: Look/Orbit · Wheel: Zoom/Alt · WASD: Move · [Space]: Play");
+            if (scene.Id == DemoId.HtmlWaterEffect && waterDemo != null)
+            {
+                var wc = waterDemo.Config;
+                ImGui.TextDisabled(
+                    $"Sun {wc.SunElevDeg:F1} deg, Az {wc.SunAzimDeg:F0} deg  |  " +
+                    $"Wind {wc.WindSpeed:F1} m/s  |  CDLOD {wc.ActiveNodes} nodes  |  " +
+                    "Drag: Look · WASD/QE: Fly · Shift: Boost");
+            }
+            else
+            {
+                ImGui.TextDisabled(
+                    $"Sun Elev {sky.EvaluatedSunElevationDeg:F1} deg, Az {sky.EvaluatedSunAzimuthDeg:F1} deg  |  " +
+                    $"Alt {camera.PlanetAltitudeM:F0} m  |  " +
+                    "Drag: Look/Orbit · Wheel: Zoom/Alt · WASD: Move · [Space]: Play");
+            }
         }
         ImGui.End();
     }
@@ -85,7 +108,7 @@ public sealed class SkyEditorUI
     private static void DrawDemoSelector(DemoSceneData scene, Action<DemoId> onSelectDemo)
     {
         var current = DemoCatalog.All[(int)scene.Id];
-        if (ImGui.CollapsingHeader("1. Translated Demos (All 16 Scenes)", ImGuiTreeNodeFlags.DefaultOpen))
+        if (ImGui.CollapsingHeader("1. Translated Demos (All 17 Scenes)", ImGuiTreeNodeFlags.DefaultOpen))
         {
             if (ImGui.BeginCombo("Active Demo", current.Label))
             {
@@ -209,6 +232,159 @@ public sealed class SkyEditorUI
                 if (ImGui.Checkbox("Show Transmittance (Alpha)", ref alphaOnly))
                     scene.LutViewer = alphaOnly ? LutViewKind.AerialPerspectiveAlpha : LutViewKind.AerialPerspectiveRgb;
             }
+        }
+    }
+
+    private static void DrawWaterOceanSection(WaterOceanDemo waterDemo, OrbitFlyCamera camera)
+    {
+        var cfg = waterDemo.Config;
+
+        if (ImGui.CollapsingHeader("2. Ocean Presets & Telemetry", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            if (ImGui.SmallButton("Golden Sunset")) cfg.ApplyPreset(WaterOceanPreset.GoldenSunset);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Glassy Swell")) cfg.ApplyPreset(WaterOceanPreset.CalmGlassySwell);
+
+            if (ImGui.SmallButton("North Atlantic")) cfg.ApplyPreset(WaterOceanPreset.StormyNorthAtlantic);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Deep Offshore")) cfg.ApplyPreset(WaterOceanPreset.DeepBlueOffshore);
+
+            ImGui.TextDisabled($"Surface Probe: {cfg.WaterHeightUnderCamera:+0.00;-0.00;0.00} m  |  Cam Y: {camera.Position.Y:F2} m");
+            ImGui.TextDisabled($"CDLOD Nodes Drawn: {cfg.ActiveNodes}");
+        }
+
+        if (ImGui.CollapsingHeader("3. Wind Spectrum & Swell (6-Cascade IFFT)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float wind = cfg.WindSpeed;
+            if (ImGui.SliderFloat("Wind Speed (m/s)", ref wind, 0.5f, 30.0f))
+            {
+                cfg.WindSpeed = wind;
+                cfg.MarkSpectrumDirty();
+            }
+
+            float windDir = cfg.WindDirDeg;
+            if (ImGui.SliderFloat("Wind Dir (deg)", ref windDir, 0.0f, 360.0f))
+            {
+                cfg.WindDirDeg = windDir;
+                cfg.MarkSpectrumDirty();
+            }
+
+            float fetch = cfg.FetchKm;
+            if (ImGui.SliderFloat("Fetch (km)", ref fetch, 2.0f, 500.0f))
+            {
+                cfg.FetchKm = fetch;
+                cfg.MarkSpectrumDirty();
+            }
+
+            float chop = cfg.Choppiness;
+            if (ImGui.SliderFloat("Choppiness", ref chop, 0.0f, 2.0f))
+                cfg.Choppiness = chop;
+
+            ImGui.Separator();
+            float swellHs = cfg.SwellHs;
+            if (ImGui.SliderFloat("Swell Hs (m)", ref swellHs, 0.0f, 6.0f))
+            {
+                cfg.SwellHs = swellHs;
+                cfg.MarkSpectrumDirty();
+            }
+
+            float swellLen = cfg.SwellLength;
+            if (ImGui.SliderFloat("Swell Wavelength (m)", ref swellLen, 40.0f, 450.0f))
+            {
+                cfg.SwellLength = swellLen;
+                cfg.MarkSpectrumDirty();
+            }
+
+            float swellDir = cfg.SwellDirDeg;
+            if (ImGui.SliderFloat("Swell Dir (deg)", ref swellDir, 0.0f, 360.0f))
+            {
+                cfg.SwellDirDeg = swellDir;
+                cfg.MarkSpectrumDirty();
+            }
+
+            float swellSpread = cfg.SwellSpread;
+            if (ImGui.SliderFloat("Swell Spread (cos^2s)", ref swellSpread, 4.0f, 96.0f))
+            {
+                cfg.SwellSpread = swellSpread;
+                cfg.MarkSpectrumDirty();
+            }
+        }
+
+        if (ImGui.CollapsingHeader("4. Optics, Foam & Atmosphere", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float turb = cfg.Turbidity;
+            if (ImGui.SliderFloat("Water Turbidity", ref turb, 0.0f, 3.0f))
+                cfg.Turbidity = turb;
+
+            float foam = cfg.Foam;
+            if (ImGui.SliderFloat("Foam Gain", ref foam, 0.0f, 3.0f))
+                cfg.Foam = foam;
+
+            float sunElev = cfg.SunElevDeg;
+            if (ImGui.SliderFloat("Sun Elevation (deg)", ref sunElev, -3.0f, 80.0f))
+            {
+                cfg.SunElevDeg = sunElev;
+                cfg.MarkEnvDirty();
+            }
+
+            float sunAzim = cfg.SunAzimDeg;
+            if (ImGui.SliderFloat("Sun Azimuth (deg)", ref sunAzim, -180.0f, 180.0f))
+            {
+                cfg.SunAzimDeg = sunAzim;
+                cfg.MarkEnvDirty();
+            }
+
+            float haze = cfg.Haze;
+            if (ImGui.SliderFloat("Hillaire Haze", ref haze, 0.0f, 8.0f))
+            {
+                cfg.Haze = haze;
+                cfg.MarkLutDirty();
+            }
+
+            float clouds = cfg.Clouds;
+            if (ImGui.SliderFloat("Cumulus Cover", ref clouds, 0.0f, 1.0f))
+            {
+                cfg.Clouds = clouds;
+                cfg.MarkEnvDirty();
+            }
+
+            float veil = cfg.Veil;
+            if (ImGui.SliderFloat("High Cirrus Veil", ref veil, 0.0f, 1.0f))
+            {
+                cfg.Veil = veil;
+                cfg.MarkEnvDirty();
+            }
+        }
+
+        if (ImGui.CollapsingHeader("5. AgX Post, Bloom & Diagnostics"))
+        {
+            float exp = cfg.Exposure;
+            if (ImGui.SliderFloat("Exposure", ref exp, 0.2f, 4.0f))
+                cfg.Exposure = exp;
+
+            float bloom = cfg.Bloom;
+            if (ImGui.SliderFloat("Bloom Strength", ref bloom, 0.0f, 0.35f))
+                cfg.Bloom = bloom;
+
+            string[] debugModes =
+            [
+                "0: Final AgX Ocean",
+                "1: Foam & Jacobian",
+                "2: Sky Reflection",
+                "3: Schlick Fresnel",
+                "4: Body & SSS",
+                "5: Lit Foam Only",
+                "6: Zenith Sky Radiance",
+                "7: Raw Foam Clipmap",
+                "8: Wireframe / Grid Debug"
+            ];
+            int dbg = cfg.DebugMode;
+            if (ImGui.Combo("Debug View", ref dbg, debugModes, debugModes.Length))
+                cfg.DebugMode = dbg;
+
+            bool keepAbove = cfg.KeepAboveWaves;
+            if (ImGui.Checkbox("Keep Camera Above Waves", ref keepAbove))
+                cfg.KeepAboveWaves = keepAbove;
         }
     }
 

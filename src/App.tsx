@@ -13,6 +13,7 @@ const rawModules = import.meta.glob(
     '/Core/**/*',
     '/Stars/**/*',
     '/Sky/**/*',
+    '/Water/**/*',
     '/Demos/**/*',
     '/Shaders/**/*',
   ],
@@ -31,13 +32,14 @@ const PIPELINE_STAGES = [
   { stage: '1. Ephemeris & Grade', detail: 'NOAA SolarPosition, Sidereal Stars, SunTransmittance, 3D LUT Keyframe Grading' },
   { stage: '2. Atmosphere LUTs (GLSL)', detail: 'Transmittance -> MultiScatter -> SkyView -> 3D Aerial Perspective Froxel LUT' },
   { stage: '3. SkyCube & PMREM (GLSL)', detail: '256px SkyCube -> Mip Downsample -> GGX Filtered Importance Sampling + Integrate' },
-  { stage: '4. All 16 Demos + Shadows', detail: '01..25, C1..C6, Fuji, LUT Viewers + 2048px Shadows + 9,034 Additive PSF Stars' },
-  { stage: '5. Post & ImGui (SDL3)', detail: 'Volumetric Shafts -> Haze/Height Fog -> ACES/AgX/Neutral + Jimenez Dither -> ImGui' },
+  { stage: '4. 16 Sky + IFFT Ocean Demos', detail: 'pmndrs/sky (01..25, C1..C6, Fuji, LUTs) + 6-Cascade IFFT CDLOD Ocean (#17)' },
+  { stage: '5. Post & ImGui (SDL3)', detail: 'Volumetric Shafts / Bloom -> Haze/Height Fog -> ACES/AgX + Dither -> ImGui' },
 ];
 
 function classifyGroup(path: string): string {
   const clean = path.replace(/^\//, '');
-  if (clean.startsWith('Demos/')) return 'Demos (All 16 Scenes + UI)';
+  if (clean.startsWith('Demos/')) return 'Demos (All 17 Scenes + UI)';
+  if (clean.startsWith('Water/')) return 'Water Ocean Engine (html-water-effect)';
   if (clean.startsWith('Sky/')) return 'Sky Engine';
   if (clean.startsWith('Core/')) return 'Core & Ephemeris';
   if (clean.startsWith('Stars/')) return 'Stars & Milky Way';
@@ -78,7 +80,8 @@ export default function App() {
     const map = new Map<string, FileEntry[]>();
     const order = [
       'Project Root',
-      'Demos (All 16 Scenes + UI)',
+      'Demos (All 17 Scenes + UI)',
+      'Water Ocean Engine (html-water-effect)',
       'Sky Engine',
       'Core & Ephemeris',
       'Stars & Milky Way',
@@ -115,7 +118,7 @@ export default function App() {
               </h1>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Unified single-project (.csproj) rewrite of <span className="text-slate-200">pmndrs/sky</span> &amp; all 16 demos on .NET 10, Vulkan 1.3 Dynamic Rendering &amp; Synchronization2, VMA, SDL3, ImGui.NET, and runtime shaderc GLSL.
+              Unified single-project (.csproj) rewrite of <span className="text-slate-200">pmndrs/sky</span> &amp; <span className="text-slate-200">html-water-effect</span> (All 17 Demos) on .NET 10, Vulkan 1.3 Dynamic Rendering &amp; Synchronization2, VMA, SDL3, ImGui.NET, and runtime shaderc GLSL.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs">

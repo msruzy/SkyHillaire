@@ -1,0 +1,21 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D src;
+layout(rgba8, set = 0, binding = 1) uniform writeonly image2D dst;
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    ivec2 size = imageSize(dst);
+    if (id.x >= uint(size.x) || id.y >= uint(size.y)) return;
+
+    ivec2 p = ivec2(id) * 2;
+    vec4 v = 0.25 * (
+        texelFetch(src, p, 0) +
+        texelFetch(src, p + ivec2(1, 0), 0) +
+        texelFetch(src, p + ivec2(0, 1), 0) +
+        texelFetch(src, p + ivec2(1, 1), 0)
+    );
+    imageStore(dst, ivec2(id), v);
+}

@@ -1,0 +1,80 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "water_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform AtmoUbo {
+    vec4 haze; // x = mie multiplier
+} A;
+
+layout(set = 0, binding = 1) uniform sampler2D transLUT;
+layout(rgba16f, set = 0, binding = 2) uniform writeonly image2D dst;
+
+vec3 sampleTrans(float r, float mu) {
+    return textureLod(transLUT, transRMuToUV(r, mu), 0.0).rgb;
+}
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (float(id.x) >= MS_SIZE || float(id.y) >= MS_SIZE) return;
+
+    vec2 uv = (vec2(id) + 0.5) / MS_SIZE;
+    uv = vec2(fromSubUvsToUnit(uv.x, MS_SIZE), fromSubUvsToUnit(uv.y, MS_SIZE));
+    float cosSun = uv.x * 2.0 - 1.0;
+    float h = max(uv.y * (RT - RG), 0.01);
+    float r = RG + h;
+    vec3 ro = vec3(0.0, r, 0.0);
+    vec3 sun = vec3(sqrt(max(0.0, 1.0 - cosSun * cosSun)), cosSun, 0.0);
+
+    vec3 Lsum = vec3(0.0);
+    vec3 Fsum = vec3(0.0);
+    const uint SQ = 8u;
+    const uint STEPS = 20u;
+    for (uint a = 0u; a < SQ; a++) {
+        for (uint b = 0u; b < SQ; b++) {
+            float th = acos(1.0 - 2.0 * (float(b) + 0.5) / float(SQ));
+            float ph = 2.0 * PI * (float(a) + 0.5) / float(SQ);
+            vec3 rd = vec3(sin(th) * cos(ph), cos(th), sin(th) * sin(ph));
+            vec2 tTop = raySphere(ro, rd, RT);
+            vec2 tGr = raySphere(ro, rd, RG);
+            float tMax = tTop.y;
+            bool hitG = tGr.x > 0.0;
+            if (hitG) tMax = tGr.x;
+
+            float dt = tMax / float(STEPS);
+            vec3 T = vec3(1.0);
+            vec3 L = vec3(0.0);
+            vec3 Fms = vec3(0.0);
+            for (uint s = 0u; s < STEPS; s++) {
+                vec3 p = ro + rd * ((float(s) + 0.5) * dt);
+                float pr = length(p);
+                Medium m = medium(pr - RG, A.haze.x);
+                vec3 scat = m.rayS + vec3(m.mieS);
+                vec3 Ts = exp(-m.ext * dt);
+                float smu = dot(p, sun) / pr;
+                vec3 sunT = sampleTrans(pr, smu);
+                if (sunBelowHorizon(pr, smu)) sunT = vec3(0.0);
+                vec3 ext = max(m.ext, vec3(1e-9));
+                vec3 S = scat * sunT / (4.0 * PI);
+                L += T * (S - S * Ts) / ext;
+                Fms += T * (scat - scat * Ts) / ext;
+                T *= Ts;
+            }
+            if (hitG) {
+                vec3 pg = ro + rd * tMax;
+                vec3 ng = normalize(pg);
+                float smu = dot(ng, sun);
+                L += T * sampleTrans(RG, smu) * max(smu, 0.0) * 0.06 / PI;
+            }
+            Lsum += L;
+            Fsum += Fms;
+        }
+    }
+
+    float invN = 1.0 / float(SQ * SQ);
+    vec3 L2 = Lsum * invN;
+    vec3 fms = Fsum * invN;
+    imageStore(dst, ivec2(id), vec4(L2 / (1.0 - fms), 1.0));
+}
