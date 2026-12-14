@@ -44,3 +44,9 @@ dotnet run --project PmndrsSky.csproj
 - **1..9 / [ / ]**: Switch between translated demos
 - **Space**: Play / Pause sun cycle
 - **H**: Toggle Dear ImGui studio panel
+
+##UPDATE
+已将 nathan-hekman/html-water-effect 完整迁移至当前单工程（C# + Vortice.Vulkan + SDL3 + ImGui + GLSL #version 450）中，
+并作为第 17 个独立场景接入统一 Demo 切换器（包含 6 级 256×256 Tessendorf IFFT 海浪、
+世界空间泡沫 Clipmap、160km CDLOD 四叉树网格、双层云与 Hillaire 大气、Compute Bloom 与 AgX 色调映射，以及对应的 ImGui 海洋参数与预设面板）。
+已完成全部 33 个 C# 文件与 56 个 GLSL #version 450 着色器的静态一致性校验，同时网页代码浏览器的编译与静态检查均已通过
