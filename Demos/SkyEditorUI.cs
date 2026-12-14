@@ -35,6 +35,11 @@ public sealed class SkyEditorUI
                 DrawWaterOceanSection(waterDemo, camera);
                 DrawCameraSection(camera);
             }
+            else if (scene.Id == DemoId.WebGpuAtmosphere && scene.WebGpuConfig != null)
+            {
+                DrawWebGpuAtmosphereSection(scene.WebGpuConfig, sky);
+                DrawCameraSection(camera);
+            }
             else
             {
                 DrawDemoSpecificSection(scene, sky, camera);
@@ -725,6 +730,154 @@ public sealed class SkyEditorUI
         if (ImGui.Button("Log Active Preset Summary"))
         {
             onCopyJsonHint();
+        }
+    }
+
+    private static void DrawWebGpuAtmosphereSection(WebGpuAtmosphereConfig wc, SkySystem sky)
+    {
+        if (ImGui.CollapsingHeader("2. Render Settings (webgpu-sky-atmosphere)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            bool rayMarch = wc.UseRayMarching;
+            if (ImGui.Checkbox("Full-Resolution Ray Marching", ref rayMarch))
+                wc.UseRayMarching = rayMarch;
+
+            int minSpp = wc.RayMarchMinSpp;
+            if (ImGui.SliderInt("RayMarch Min SPP", ref minSpp, 4, 32))
+                wc.RayMarchMinSpp = minSpp;
+
+            int maxSpp = wc.RayMarchMaxSpp;
+            if (ImGui.SliderInt("RayMarch Max SPP", ref maxSpp, 16, 64))
+                wc.RayMarchMaxSpp = maxSpp;
+
+            bool colTrans = wc.ColoredTransmittance;
+            if (ImGui.Checkbox("Colored Transmittance", ref colTrans))
+                wc.ColoredTransmittance = colTrans;
+
+            bool distSky = wc.RayMarchDistantSky;
+            if (ImGui.Checkbox("RayMarch Distant Sky", ref distSky))
+                wc.RayMarchDistantSky = distSky;
+        }
+
+        if (ImGui.CollapsingHeader("3. Sun Settings", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float elev = wc.SunElevDeg;
+            if (ImGui.SliderFloat("Sun Elevation (deg)", ref elev, -10.0f, 90.0f))
+            {
+                wc.SunElevDeg = elev;
+                sky.Config.ManualElevationDeg = elev;
+                sky.MarkSunDirty();
+            }
+
+            float azim = wc.SunAzimDeg;
+            if (ImGui.SliderFloat("Sun Azimuth (deg)", ref azim, -180.0f, 180.0f))
+            {
+                wc.SunAzimDeg = azim;
+                sky.Config.ManualAzimuthDeg = azim;
+                sky.MarkSunDirty();
+            }
+
+            float disk = wc.SunDiskDiameter;
+            if (ImGui.SliderFloat("Sun Disk Diameter", ref disk, 0.5f, 10.0f))
+                wc.SunDiskDiameter = disk;
+
+            float ill = wc.SunDiskIlluminance;
+            if (ImGui.SliderFloat("Sun Disk Illuminance", ref ill, 5.0f, 200.0f))
+                wc.SunDiskIlluminance = ill;
+
+            Vector3 col = wc.SunColor;
+            if (ImGui.ColorEdit3("Sun Color", ref col))
+                wc.SunColor = col;
+        }
+
+        if (ImGui.CollapsingHeader("4. Second Sun / Moon Settings", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            bool dual = wc.DualSunEnabled;
+            if (ImGui.Checkbox("Enable Second Sun", ref dual))
+                wc.DualSunEnabled = dual;
+
+            if (wc.DualSunEnabled)
+            {
+                float elev = wc.MoonElevDeg;
+                if (ImGui.SliderFloat("Second Sun Elev (deg)", ref elev, -10.0f, 90.0f))
+                    wc.MoonElevDeg = elev;
+
+                float azim = wc.MoonAzimDeg;
+                if (ImGui.SliderFloat("Second Sun Azim (deg)", ref azim, -180.0f, 180.0f))
+                    wc.MoonAzimDeg = azim;
+
+                float disk = wc.MoonDiskDiameter;
+                if (ImGui.SliderFloat("Second Sun Diameter", ref disk, 0.5f, 10.0f))
+                    wc.MoonDiskDiameter = disk;
+
+                float ill = wc.MoonDiskIlluminance;
+                if (ImGui.SliderFloat("Second Sun Illuminance", ref ill, 2.0f, 100.0f))
+                    wc.MoonDiskIlluminance = ill;
+
+                Vector3 col = wc.MoonColor;
+                if (ImGui.ColorEdit3("Second Sun Color", ref col))
+                    wc.MoonColor = col;
+            }
+        }
+
+        if (ImGui.CollapsingHeader("5. Atmosphere Helper (Hillaire)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float rBottom = wc.BottomRadiusKm;
+            if (ImGui.SliderFloat("Bottom Radius (km)", ref rBottom, 5000.0f, 8000.0f))
+                wc.BottomRadiusKm = rBottom;
+
+            float rHeight = wc.AtmosphereHeightKm;
+            if (ImGui.SliderFloat("Atmosphere Height (km)", ref rHeight, 40.0f, 200.0f))
+                wc.AtmosphereHeightKm = rHeight;
+
+            float rH = wc.RayleighScaleHeightKm;
+            if (ImGui.SliderFloat("Rayleigh Scale Height (km)", ref rH, 2.0f, 16.0f))
+                wc.RayleighScaleHeightKm = rH;
+
+            Vector3 rScat = wc.RayleighScattering;
+            if (ImGui.ColorEdit3("Rayleigh Scattering", ref rScat))
+                wc.RayleighScattering = rScat;
+
+            float mH = wc.MieScaleHeightKm;
+            if (ImGui.SliderFloat("Mie Scale Height (km)", ref mH, 0.5f, 4.0f))
+                wc.MieScaleHeightKm = mH;
+
+            Vector3 mScat = wc.MieScattering;
+            if (ImGui.ColorEdit3("Mie Scattering", ref mScat))
+                wc.MieScattering = mScat;
+
+            Vector3 oz = wc.OzoneAbsorption;
+            if (ImGui.ColorEdit3("Ozone Absorption", ref oz))
+                wc.OzoneAbsorption = oz;
+
+            Vector3 alb = wc.GroundAlbedo;
+            if (ImGui.ColorEdit3("Ground Albedo", ref alb))
+                wc.GroundAlbedo = alb;
+        }
+
+        if (ImGui.CollapsingHeader("6. Debug Views & LUT Visualizers"))
+        {
+            bool showTrans = wc.ShowTransmittanceLut;
+            if (ImGui.Checkbox("Show Transmittance LUT", ref showTrans))
+                wc.ShowTransmittanceLut = showTrans;
+
+            bool showMs = wc.ShowMultiScatteringLut;
+            if (ImGui.Checkbox("Show Multi-Scattering LUT", ref showMs))
+                wc.ShowMultiScatteringLut = showMs;
+
+            bool showSv = wc.ShowSkyViewLut;
+            if (ImGui.Checkbox("Show Sky-View LUT", ref showSv))
+                wc.ShowSkyViewLut = showSv;
+
+            bool showAp = wc.ShowAerialPerspectiveLut;
+            if (ImGui.Checkbox("Show Aerial Perspective LUT", ref showAp))
+                wc.ShowAerialPerspectiveLut = showAp;
+
+            if (wc.ShowAerialPerspectiveLut)
+            {
+                int slice = wc.AerialPerspectiveSlice;
+                if (ImGui.SliderInt("AP Froxel Slice", ref slice, 0, 31))
+                    wc.AerialPerspectiveSlice = slice;
+            }
         }
     }
 }

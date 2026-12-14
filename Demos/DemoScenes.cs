@@ -39,6 +39,7 @@ public sealed class DemoSceneData
     public Vector3 ShadowTarget { get; set; } = Vector3.Zero;
     public float ShadowVolumeHalfExtent { get; set; } = 250.0f;
     public float ShadowVolumeFar { get; set; } = 1200.0f;
+    public WebGpuAtmosphereConfig? WebGpuConfig { get; set; }
 
     public void DisposeCustomMeshes()
     {
@@ -798,6 +799,8 @@ public static class DemoScenes
     // -------------------------------------------------------------------------
     private static void BuildWebGpuAtmosphere(DemoSceneData scene, SceneAssets assets, SkySystem sky, OrbitFlyCamera camera)
     {
+        scene.WebGpuConfig = new WebGpuAtmosphereConfig();
+
         var cfg = sky.Config;
         cfg.ManualSun = true;
         cfg.ManualElevationDeg = 12.0f;
