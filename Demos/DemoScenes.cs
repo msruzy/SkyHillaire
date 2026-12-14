@@ -40,6 +40,7 @@ public sealed class DemoSceneData
     public float ShadowVolumeHalfExtent { get; set; } = 250.0f;
     public float ShadowVolumeFar { get; set; } = 1200.0f;
     public WebGpuAtmosphereConfig? WebGpuConfig { get; set; }
+    public YiskySkyConfig? YiskyConfig { get; set; }
 
     public void DisposeCustomMeshes()
     {
@@ -167,6 +168,9 @@ public static class DemoScenes
                 break;
             case DemoId.WebGpuAtmosphere:
                 BuildWebGpuAtmosphere(scene, assets, sky, camera);
+                break;
+            case DemoId.YiskyHillaireSky:
+                BuildYiskyHillaireSky(scene, assets, sky, camera);
                 break;
         }
 
@@ -830,6 +834,47 @@ public static class DemoScenes
         scene.ShadowVolumeHalfExtent = 50.0f;
         scene.ShadowVolumeFar = 250.0f;
         camera.ConfigureOrbit(new Vector3(0.0f, 3.5f, 13.0f), new Vector3(0.0f, 1.6f, 0.0f), 58.0f, 0.2f, 200_000.0f);
+    }
+
+    // -------------------------------------------------------------------------
+    // 19: Yisky Hillaire Sky & Clouds (yisky/hillaire-sky-webgpu + ground terrain & forest)
+    // -------------------------------------------------------------------------
+    private static void BuildYiskyHillaireSky(DemoSceneData scene, SceneAssets assets, SkySystem sky, OrbitFlyCamera camera)
+    {
+        scene.YiskyConfig = new YiskySkyConfig();
+
+        var cfg = sky.Config;
+        cfg.TimeOfDay = 13.5f;
+        cfg.Exposure = 40.0f;
+        cfg.Turbidity = 1.2f;
+        sky.ApplyTurbidity();
+        cfg.PostMode = PostProcessMode.AerialPerspectiveHaze;
+        cfg.HazeStrength = 1.0f;
+        cfg.ShadowedHazeShafts = true;
+        cfg.ShadowMarchMaxDistM = 250.0f;
+        cfg.ToneMapper = ToneMapperMode.AgX;
+        cfg.ToneMapExposure = 0.5f;
+
+        // Ground landscape plane
+        Add(scene, assets.PlaneMesh, ScaleTrans(600.0f, 1.0f, 600.0f, 0.0f, 0.0f, 0.0f),
+            new(0.20f, 0.25f, 0.18f), 0.95f, 0.0f, 0.3f, false, true);
+
+        // Scattered instanced trees / pillars representing yisky forest
+        for (int i = 0; i < 12; i++)
+        {
+            float angle = (i / 12.0f) * MathF.PI * 2.0f;
+            float r = 12.0f + (i * 7) % 25;
+            float px = MathF.Cos(angle) * r;
+            float pz = MathF.Sin(angle) * r;
+            Add(scene, assets.CylinderMesh, ScaleTrans(0.6f, 5.0f, 0.6f, px, 2.5f, pz),
+                new(0.35f, 0.25f, 0.18f), 0.95f, 0.0f, 0.0f, true, true);
+            Add(scene, assets.ConeMesh, ScaleTrans(2.2f, 6.0f, 2.2f, px, 6.5f, pz),
+                new(0.22f, 0.38f, 0.20f), 0.90f, 0.0f, 0.0f, true, true);
+        }
+
+        scene.ShadowVolumeHalfExtent = 60.0f;
+        scene.ShadowVolumeFar = 300.0f;
+        camera.ConfigureOrbit(new Vector3(0.0f, 4.0f, 15.0f), new Vector3(0.0f, 2.0f, 0.0f), 60.0f, 0.2f, 200_000.0f);
     }
 
     private static Matrix4x4 ScaleTrans(float sx, float sy, float sz, float tx, float ty, float tz)

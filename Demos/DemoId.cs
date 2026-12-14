@@ -19,7 +19,8 @@ public enum DemoId
     LutSkyView,                // 12: Sky-View LUT fullscreen visualizer
     LutAerialPerspective,      // 13: 3D Aerial Perspective Froxel LUT slice visualizer
     HtmlWaterEffect,           // 17: nathan-hekman/html-water-effect FFT ocean + clouds + AgX bloom
-    WebGpuAtmosphere           // 18: JolifantoBambla/webgpu-sky-atmosphere dual-sun Hillaire atmosphere
+    WebGpuAtmosphere,          // 18: JolifantoBambla/webgpu-sky-atmosphere dual-sun Hillaire atmosphere
+    YiskyHillaireSky           // 19: yisky/hillaire-sky-webgpu volumetric clouds, auto-exposure, bloom, glare, grade
 }
 
 public sealed record DemoDescriptor(DemoId Id, string Label, string Description);
@@ -46,5 +47,6 @@ public static class DemoCatalog
         new(DemoId.LutAerialPerspective,     "13     LUT: Aerial Perspective (3D)",  "32-slice camera frustum froxel LUT (RGB inscatter & Alpha transmittance)"),
         new(DemoId.HtmlWaterEffect,          "17     HTML Water Effect (FFT Ocean)", "6-cascade 256x256 Tessendorf IFFT ocean, LEAN glitter, clipmap foam, CDLOD 160km mesh, 2-layer AA clouds & AgX bloom"),
         new(DemoId.WebGpuAtmosphere,         "18     WebGPU Atmosphere (Dual Sun)",  "JolifantoBambla webgpu-sky-atmosphere Hillaire model with dual suns & advanced Mie phase"),
+        new(DemoId.YiskyHillaireSky,         "19     Yisky Hillaire Sky & Clouds",   "yisky hillaire-sky-webgpu with volumetric clouds, auto-exposure, bloom, glare & grading"),
     ];
 }

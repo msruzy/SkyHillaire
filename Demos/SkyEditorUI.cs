@@ -40,6 +40,11 @@ public sealed class SkyEditorUI
                 DrawWebGpuAtmosphereSection(scene.WebGpuConfig, sky);
                 DrawCameraSection(camera);
             }
+            else if (scene.Id == DemoId.YiskyHillaireSky && scene.YiskyConfig != null)
+            {
+                DrawYiskySkySection(scene.YiskyConfig, sky);
+                DrawCameraSection(camera);
+            }
             else
             {
                 DrawDemoSpecificSection(scene, sky, camera);
@@ -878,6 +883,89 @@ public sealed class SkyEditorUI
                 if (ImGui.SliderInt("AP Froxel Slice", ref slice, 0, 31))
                     wc.AerialPerspectiveSlice = slice;
             }
+        }
+    }
+
+    private static void DrawYiskySkySection(YiskySkyConfig yc, SkySystem sky)
+    {
+        if (ImGui.CollapsingHeader("2. Sky & Time (yisky)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            float time = yc.TimeOfDay;
+            if (ImGui.SliderFloat("Time of Day (hr)", ref time, 0.0f, 24.0f))
+            {
+                yc.TimeOfDay = time;
+                sky.Config.TimeOfDay = time;
+                sky.MarkSunDirty();
+            }
+
+            float cov = yc.CloudCoverage;
+            if (ImGui.SliderFloat("Cloud Coverage", ref cov, 0.0f, 1.0f))
+                yc.CloudCoverage = cov;
+
+            float dens = yc.CloudDensity;
+            if (ImGui.SliderFloat("Cloud Density", ref dens, 0.2f, 3.0f))
+                yc.CloudDensity = dens;
+
+            float alt = yc.CloudAltitudeKm;
+            if (ImGui.SliderFloat("Cloud Altitude (km)", ref alt, 1.0f, 10.0f))
+                yc.CloudAltitudeKm = alt;
+        }
+
+        if (ImGui.CollapsingHeader("3. Camera & Exposure (Auto-Exposure)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            bool autoExp = yc.AutoExposureEnabled;
+            if (ImGui.Checkbox("Auto-Exposure", ref autoExp))
+                yc.AutoExposureEnabled = autoExp;
+
+            float exp = yc.Exposure;
+            if (ImGui.SliderFloat("Manual Exposure", ref exp, 0.1f, 5.0f))
+                yc.Exposure = exp;
+
+            float spd = yc.ExposureSpeed;
+            if (ImGui.SliderFloat("Adaptation Speed", ref spd, 0.2f, 8.0f))
+                yc.ExposureSpeed = spd;
+        }
+
+        if (ImGui.CollapsingHeader("4. Post Effects (Bloom & Glare)", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            bool bloom = yc.BloomEnabled;
+            if (ImGui.Checkbox("Bloom Enabled", ref bloom))
+                yc.BloomEnabled = bloom;
+
+            float bStr = yc.BloomStrength;
+            if (ImGui.SliderFloat("Bloom Strength", ref bStr, 0.0f, 0.5f))
+                yc.BloomStrength = bStr;
+
+            bool glare = yc.GlareEnabled;
+            if (ImGui.Checkbox("Sun Glare Enabled", ref glare))
+                yc.GlareEnabled = glare;
+
+            float gStr = yc.GlareStrength;
+            if (ImGui.SliderFloat("Glare Strength", ref gStr, 0.0f, 1.0f))
+                yc.GlareStrength = gStr;
+        }
+
+        if (ImGui.CollapsingHeader("5. Color Grading & Display Transform"))
+        {
+            string[] tmNames = ["ACES", "AgX", "Neutral", "Linear"];
+            int tm = yc.TonemapMode;
+            if (ImGui.Combo("Display Transform", ref tm, tmNames, tmNames.Length))
+            {
+                yc.TonemapMode = tm;
+                sky.Config.ToneMapper = (ToneMapperMode)tm;
+            }
+
+            float sat = yc.Saturation;
+            if (ImGui.SliderFloat("Saturation", ref sat, 0.5f, 2.0f))
+                yc.Saturation = sat;
+
+            float con = yc.Contrast;
+            if (ImGui.SliderFloat("Contrast", ref con, 0.5f, 2.0f))
+                yc.Contrast = con;
+
+            bool dither = yc.DitherEnabled;
+            if (ImGui.Checkbox("Film Dither", ref dither))
+                yc.DitherEnabled = dither;
         }
     }
 }

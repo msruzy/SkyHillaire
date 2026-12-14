@@ -38,7 +38,7 @@ const PIPELINE_STAGES = [
 
 function classifyGroup(path: string): string {
   const clean = path.replace(/^\//, '');
-  if (clean.startsWith('Demos/')) return 'Demos (All 18 Scenes + UI)';
+  if (clean.startsWith('Demos/')) return 'Demos (All 19 Scenes + UI)';
   if (clean.startsWith('Water/')) return 'Water Ocean Engine (html-water-effect)';
   if (clean.startsWith('Sky/')) return 'Sky Engine';
   if (clean.startsWith('Core/')) return 'Core & Ephemeris';
@@ -118,7 +118,7 @@ export default function App() {
               </h1>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Unified single-project (.csproj) rewrite of <span className="text-slate-200">pmndrs/sky</span>, <span className="text-slate-200">html-water-effect</span>, &amp; <span className="text-slate-200">webgpu-sky-atmosphere</span> (All 18 Demos) on .NET 10, Vulkan 1.3, VMA, SDL3, ImGui.NET, and runtime GLSL.
+              Unified single-project (.csproj) rewrite of <span className="text-slate-200">pmndrs/sky</span>, <span className="text-slate-200">html-water-effect</span>, <span className="text-slate-200">webgpu-sky-atmosphere</span>, &amp; <span className="text-slate-200">hillaire-sky-webgpu</span> (All 19 Demos) on .NET 10, Vulkan 1.3, VMA, SDL3, ImGui.NET, and runtime GLSL.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs">
