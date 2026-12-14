@@ -24,6 +24,7 @@ Complete single-project C# & `#version 450` GLSL port of [pmndrs/sky](https://gi
   - **Fuji**: Sagami Bay Water Plane + Mt. Fuji Heightfield + Coastal Ridges + Enoshima
   - **10..13**: Transmittance, Multi-Scatter, Sky-View, and 3D Aerial Perspective LUT Visualizers
   - **17 (HtmlWaterEffect)**: 6-Cascade IFFT Ocean + Clipmap Foam + CDLOD 160km Mesh + 2-Layer AA Clouds + AgX Bloom
+  - **18 (WebGpuAtmosphere)**: JolifantoBambla webgpu-sky-atmosphere dual-sun Hillaire model + PBR reference spheres
 - `Shaders/` — Pure `#version 450` GLSL shaders (`common/`, `luts/`, `sky/`, `pmrem/`, `scene/`, `post/`, `water/`, `imgui/`).
 
 ## Build & Run

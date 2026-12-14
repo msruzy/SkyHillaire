@@ -164,6 +164,9 @@ public static class DemoScenes
             case DemoId.HtmlWaterEffect:
                 BuildHtmlWaterEffect(scene, camera);
                 break;
+            case DemoId.WebGpuAtmosphere:
+                BuildWebGpuAtmosphere(scene, assets, sky, camera);
+                break;
         }
 
         sky.MarkAtmosDirty();
@@ -788,6 +791,42 @@ public static class DemoScenes
             farPlane: 200_000.0f,
             speed: 12.0f,
             minFloorY: -25.0f);
+    }
+
+    // -------------------------------------------------------------------------
+    // 18: WebGPU Atmosphere (JolifantoBambla dual-sun Hillaire model + PBR reference spheres)
+    // -------------------------------------------------------------------------
+    private static void BuildWebGpuAtmosphere(DemoSceneData scene, SceneAssets assets, SkySystem sky, OrbitFlyCamera camera)
+    {
+        var cfg = sky.Config;
+        cfg.ManualSun = true;
+        cfg.ManualElevationDeg = 12.0f;
+        cfg.ManualAzimuthDeg = 135.0f;
+        cfg.Exposure = 40.0f;
+        cfg.Turbidity = 1.4f;
+        sky.ApplyTurbidity();
+        cfg.PostMode = PostProcessMode.AerialPerspectiveHaze;
+        cfg.HazeStrength = 1.0f;
+        cfg.ShadowedHazeShafts = true;
+        cfg.ShadowMarchMaxDistM = 220.0f;
+        cfg.ToneMapper = ToneMapperMode.AgX;
+        cfg.ToneMapExposure = 0.5f;
+
+        Add(scene, assets.PlaneMesh, ScaleTrans(400.0f, 1.0f, 400.0f, 0.0f, 0.0f, 0.0f),
+            new(0.22f, 0.24f, 0.26f), 0.94f, 0.0f, 0.25f, false, true);
+
+        Add(scene, assets.SphereMesh, ScaleTrans(1.6f, 1.6f, 1.6f, -3.5f, 1.6f, 0.0f),
+            new(0.96f, 0.96f, 0.96f), 0.02f, 1.0f, 0.0f, true, true);
+
+        Add(scene, assets.SphereMesh, ScaleTrans(1.6f, 1.6f, 1.6f, 0.0f, 1.6f, 0.0f),
+            new(0.88f, 0.65f, 0.35f), 0.30f, 1.0f, 0.0f, true, true);
+
+        Add(scene, assets.SphereMesh, ScaleTrans(1.6f, 1.6f, 1.6f, 3.5f, 1.6f, 0.0f),
+            new(0.70f, 0.72f, 0.75f), 0.88f, 0.0f, 0.0f, true, true);
+
+        scene.ShadowVolumeHalfExtent = 50.0f;
+        scene.ShadowVolumeFar = 250.0f;
+        camera.ConfigureOrbit(new Vector3(0.0f, 3.5f, 13.0f), new Vector3(0.0f, 1.6f, 0.0f), 58.0f, 0.2f, 200_000.0f);
     }
 
     private static Matrix4x4 ScaleTrans(float sx, float sy, float sz, float tx, float ty, float tz)
