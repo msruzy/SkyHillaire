@@ -15,7 +15,7 @@ public sealed unsafe class VulkanBuffer : IDisposable
     private readonly VmaAllocation _allocation;
     private readonly void* _mappedPtr;
 
-    public VulkanBuffer(GraphicsDevice device, uint byteSize, VkBufferUsageFlags usage, bool cpuAccessible)
+    public VulkanBuffer(GraphicsDevice device, uint byteSize, VkBufferUsageFlags usage, bool cpuAccessible, bool hostRandom = false)
     {
         _device = device;
         ByteSize = byteSize;
@@ -37,7 +37,7 @@ public sealed unsafe class VulkanBuffer : IDisposable
 
         if (cpuAccessible)
         {
-            allocationCreateInfo.flags = VmaAllocationCreateFlags.HostAccessSequentialWrite |
+            allocationCreateInfo.flags = (hostRandom ? VmaAllocationCreateFlags.HostAccessRandom : VmaAllocationCreateFlags.HostAccessSequentialWrite) |
                                          VmaAllocationCreateFlags.Mapped;
         }
 
@@ -61,6 +61,23 @@ public sealed unsafe class VulkanBuffer : IDisposable
             Unsafe.CopyBlockUnaligned(mapped, Unsafe.AsPointer(ref Unsafe.AsRef(in data)), (uint)sizeof(T));
             vmaUnmapMemory(_device.Allocator, _allocation);
         }
+    }
+
+    public T Read<T>(uint byteOffset = 0) where T : unmanaged
+    {
+        T value = default;
+        if (_mappedPtr != null)
+        {
+            Unsafe.CopyBlockUnaligned(&value, (byte*)_mappedPtr + byteOffset, (uint)sizeof(T));
+        }
+        else
+        {
+            void* mapped;
+            vmaMapMemory(_device.Allocator, _allocation, &mapped).CheckResult();
+            Unsafe.CopyBlockUnaligned(&value, (byte*)mapped + byteOffset, (uint)sizeof(T));
+            vmaUnmapMemory(_device.Allocator, _allocation);
+        }
+        return value;
     }
 
     public void WriteSpan<T>(ReadOnlySpan<T> data, uint byteOffset = 0) where T : unmanaged

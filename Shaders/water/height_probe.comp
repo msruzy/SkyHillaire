@@ -1,0 +1,35 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "water_common.glsl"
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform FrameUbo {
+    FrameData F;
+};
+
+layout(set = 0, binding = 1) uniform sampler2DArray dispTex;
+
+layout(std430, set = 0, binding = 2) buffer ProbeBuffer {
+    float outH[4];
+};
+
+vec3 dispAt(vec2 xz) {
+    vec3 d = vec3(0.0);
+    for (uint c = 0u; c < WATER_CASCADES; c++) {
+        vec2 uv = xz * F.cascInvL[c >> 2u][int(c & 3u)];
+        d += textureLod(dispTex, vec3(uv, float(c)), 0.0).xyz;
+    }
+    return d;
+}
+
+void main() {
+    vec2 goal = F.camPos.xz;
+    vec2 x0 = goal;
+    for (int i = 0; i < 4; i++) {
+        vec3 d = dispAt(x0);
+        x0 = goal - d.xz;
+    }
+    outH[0] = dispAt(x0).y;
+}

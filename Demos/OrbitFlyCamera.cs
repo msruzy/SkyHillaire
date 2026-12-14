@@ -51,6 +51,7 @@ public sealed class OrbitFlyCamera
     private float _flyYaw;
     private float _flyPitch;
     public float FlySpeed { get; set; } = 30.0f;
+    public float MinFloorY { get; set; } = 0.2f;
 
     // Planet / Space-to-ground state
     public PlanetFlightControls PlanetFlight { get; } = new();
@@ -97,7 +98,8 @@ public sealed class OrbitFlyCamera
         float fovDeg = 60.0f,
         float nearPlane = 0.5f,
         float farPlane = 200_000.0f,
-        float speed = 40.0f)
+        float speed = 40.0f,
+        float minFloorY = 0.2f)
     {
         Mode = CameraControlMode.FreeFly;
         Position = position;
@@ -105,6 +107,7 @@ public sealed class OrbitFlyCamera
         NearPlane = nearPlane;
         FarPlane = farPlane;
         FlySpeed = speed;
+        MinFloorY = minFloorY;
 
         Vector3 dir = Vector3.Normalize(target - position);
         Forward = dir;
@@ -333,7 +336,21 @@ public sealed class OrbitFlyCamera
         Vector3 flyRight = Vector3.Normalize(Vector3.Cross(Forward, Vector3.UnitY));
         float speed = FlySpeed * (boost ? 4.0f : 1.0f) * deltaSeconds;
         Position += (Forward * moveForward + flyRight * moveRight + Vector3.UnitY * moveUp) * speed;
-        if (Position.Y < 0.2f) Position = new Vector3(Position.X, 0.2f, Position.Z);
+        if (Position.Y < MinFloorY) Position = new Vector3(Position.X, MinFloorY, Position.Z);
+    }
+
+    public void SmoothClampAboveSurface(float minHeight, float dt, float maxHeight = 3000.0f)
+    {
+        float y = Position.Y;
+        if (y < minHeight)
+        {
+            y += (minHeight - y) * MathF.Min(1.0f, dt * 12.0f);
+        }
+        y = Math.Clamp(y, MinFloorY, maxHeight);
+        if (MathF.Abs(y - Position.Y) > 1e-6f)
+        {
+            Position = new Vector3(Position.X, y, Position.Z);
+        }
     }
 
     public void BuildMatrices(

@@ -1,0 +1,72 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "water_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+const int RES = 1024;
+
+layout(std140, set = 0, binding = 0) uniform FoamUbo {
+    ivec4 snap[2];     // per level: current camera texel (x, z), previous (x, z)
+    vec4 p0;           // texel size level 0, level 1, dt, decay rate
+    vec4 p1;           // J threshold, gain, growth, -
+    vec4 cascL[2];
+    vec4 cascInvL[2];
+    vec4 drift;        // foam drift velocity (m/s) xz
+} U;
+
+layout(set = 0, binding = 1) uniform sampler2DArray prevTex;
+layout(rgba16f, set = 0, binding = 2) uniform writeonly image2DArray dst;
+layout(set = 0, binding = 3) uniform sampler2DArray dispTex;
+layout(set = 0, binding = 4) uniform sampler2DArray derivTex;
+
+int wrapIdx(int i, int lo) {
+    return lo + (((i - lo) % RES) + RES) % RES;
+}
+
+void main() {
+    uvec3 id = gl_GlobalInvocationID;
+    uint lvl = id.z;
+    if (id.x >= uint(RES) || id.y >= uint(RES) || lvl >= 2u) return;
+
+    ivec4 sn = U.snap[int(lvl)];
+    float ts = (lvl == 1u) ? U.p0.y : U.p0.x;
+    ivec2 lo = sn.xy - ivec2(RES / 2);
+    ivec2 g = ivec2(wrapIdx(int(id.x), lo.x), wrapIdx(int(id.y), lo.y));
+    ivec2 plo = sn.zw - ivec2(RES / 2);
+    bool inPrev = all(greaterThanEqual(g, plo)) && all(lessThan(g, plo + ivec2(RES)));
+    vec2 p = (vec2(g) + 0.5) * ts;
+
+    float jxx = 0.0;
+    float jzz = 0.0;
+    float jxz = 0.0;
+    for (uint c = 0u; c < WATER_CASCADES; c++) {
+        float texel = U.cascL[c >> 2u][int(c & 3u)] / WATER_TEX_N;
+        float lod = log2(max(ts / texel, 1.0));
+        if (lod < 7.5) {
+            vec2 uv = p * U.cascInvL[c >> 2u][int(c & 3u)];
+            vec4 d = textureLod(derivTex, vec3(uv, float(c)), lod);
+            vec4 a = textureLod(dispTex, vec3(uv, float(c)), lod);
+            jxx += d.z;
+            jzz += d.w;
+            jxz += a.w;
+        }
+    }
+
+    float J = (1.0 + jxx) * (1.0 + jzz) - jxz * jxz;
+    vec4 prev = vec4(0.0);
+    if (inPrev) {
+        vec2 back = (vec2(id.xy) + 0.5 - U.drift.xy * U.p0.z / ts) / float(RES);
+        prev = textureLod(prevTex, vec3(back, float(lvl)), 0.0);
+    }
+
+    float dt = U.p0.z;
+    float inject = clamp((U.p1.x - J) * U.p1.y, 0.0, 1.0);
+    float f = prev.r * exp(-dt * U.p0.w);
+    f = max(f, inject);
+    f = min(f + inject * dt * U.p1.z, 1.6);
+    float fresh = max(prev.g * exp(-dt * 1.6), inject);
+
+    imageStore(dst, ivec3(id.xy, int(lvl)), vec4(f, fresh, J, 1.0));
+}

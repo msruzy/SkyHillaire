@@ -28,6 +28,9 @@ public sealed unsafe class GraphicsDevice : IDisposable
     public readonly Swapchain Swapchain;
     public readonly VkDescriptorPool DescriptorPool;
 
+    /// <summary>True when the swapchain color format supports 4x MSAA framebuffer attachments.</summary>
+    public readonly bool Supports4xMsaa;
+
     public readonly VkSampler LinearClampSampler;
     public readonly VkSampler LinearRepeatSampler;
     public readonly VkSampler NearestClampSampler;
@@ -236,6 +239,7 @@ public sealed unsafe class GraphicsDevice : IDisposable
         vmaCreateAllocator(in allocatorCreateInfo, out Allocator).CheckResult();
 
         Swapchain = new Swapchain(this, surface, window);
+        Supports4xMsaa = QuerySupports4xMsaa(Swapchain.Format);
 
         _perFrame = new PerFrame[Swapchain.ImageCount];
         for (int i = 0; i < _perFrame.Length; i++)
@@ -274,6 +278,9 @@ public sealed unsafe class GraphicsDevice : IDisposable
     }
 
     public VkSampler CreateSampler(VkFilter filter, VkSamplerAddressMode addressMode, float maxLod, bool compareEnable)
+        => CreateSampler(filter, addressMode, maxLod, compareEnable, false, 1.0f);
+
+    public VkSampler CreateSampler(VkFilter filter, VkSamplerAddressMode addressMode, float maxLod, bool compareEnable, bool anisotropyEnable, float maxAnisotropy)
     {
         VkSamplerCreateInfo samplerInfo = new()
         {
@@ -284,8 +291,8 @@ public sealed unsafe class GraphicsDevice : IDisposable
             addressModeV = addressMode,
             addressModeW = addressMode,
             mipLodBias = 0.0f,
-            anisotropyEnable = false,
-            maxAnisotropy = 1.0f,
+            anisotropyEnable = anisotropyEnable,
+            maxAnisotropy = anisotropyEnable ? maxAnisotropy : 1.0f,
             compareEnable = compareEnable,
             compareOp = compareEnable ? VkCompareOp.LessOrEqual : VkCompareOp.Never,
             minLod = 0.0f,
@@ -501,6 +508,41 @@ public sealed unsafe class GraphicsDevice : IDisposable
         };
 
         DeviceApi.vkCmdPipelineBarrier2(commandBuffer, &dependencyInfo);
+    }
+
+    public void MemoryBarrier(
+        VkCommandBuffer commandBuffer,
+        VkAccessFlags2 srcAccessMask,
+        VkAccessFlags2 dstAccessMask,
+        VkPipelineStageFlags2 srcStage,
+        VkPipelineStageFlags2 dstStage)
+    {
+        VkMemoryBarrier2 memoryBarrier = new()
+        {
+            srcStageMask = srcStage,
+            srcAccessMask = srcAccessMask,
+            dstStageMask = dstStage,
+            dstAccessMask = dstAccessMask
+        };
+
+        VkDependencyInfo dependencyInfo = new()
+        {
+            dependencyFlags = 0,
+            memoryBarrierCount = 1,
+            pMemoryBarriers = &memoryBarrier
+        };
+
+        DeviceApi.vkCmdPipelineBarrier2(commandBuffer, &dependencyInfo);
+    }
+
+    private bool QuerySupports4xMsaa(VkFormat format)
+    {
+        VkResult result = InstanceApi.vkGetPhysicalDeviceImageFormatProperties(
+            PhysicalDevice, format, VkImageType.Image2D, VkImageTiling.Optimal,
+            VkImageUsageFlags.ColorAttachment | VkImageUsageFlags.Sampled,
+            VkImageCreateFlags.None, out VkImageFormatProperties properties);
+
+        return result == VkResult.Success && (properties.sampleCounts & VkSampleCountFlags.Count4) != 0;
     }
 
     private VkResult AcquireNextImage(out uint imageIndex)

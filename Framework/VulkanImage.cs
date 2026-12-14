@@ -34,7 +34,8 @@ public sealed unsafe class VulkanImage : IDisposable
         uint mipLevels = 1,
         uint arrayLayers = 1,
         VkImageCreateFlags flags = VkImageCreateFlags.None,
-        VkImageAspectFlags aspectMask = VkImageAspectFlags.Color)
+        VkImageAspectFlags aspectMask = VkImageAspectFlags.Color,
+        VkSampleCountFlags samples = VkSampleCountFlags.Count1)
     {
         _device = device;
         Width = width;
@@ -53,7 +54,7 @@ public sealed unsafe class VulkanImage : IDisposable
             extent = new VkExtent3D(width, height, depth),
             mipLevels = mipLevels,
             arrayLayers = arrayLayers,
-            samples = VkSampleCountFlags.Count1,
+            samples = samples,
             tiling = VkImageTiling.Optimal,
             usage = usage,
             sharingMode = VkSharingMode.Exclusive,
